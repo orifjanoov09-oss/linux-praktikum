@@ -15,6 +15,8 @@ const safe = {
 export interface Progress { solved: string[]; exams: string[]; rev: Rev }
 const emptyProgress = (): Progress => ({ solved: [], exams: [], rev: {} })
 const union = (a: string[], b: string[]) => [...new Set([...a, ...b])]
+/** Supabase refuses a "new" password equal to the current one; for the user the goal is reached anyway. */
+const samePassword = (e: unknown) => (e as { code?: string })?.code === 'same_password'
 
 export type SyncState = 'local' | 'syncing' | 'ok' | 'offline'
 export type Theme = 'dark' | 'light'
@@ -163,11 +165,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       if (error) throw toProblem(error)
       // the code signed the user in; if the password is then refused, stay on the new-password form
       const saved = await auth!.updateUser({ password }).catch((e: unknown) => ({ error: e }))
-      if (saved.error) { setRecovery(true); throw toProblem(saved.error) }
+      if (saved.error && !samePassword(saved.error)) { setRecovery(true); throw toProblem(saved.error) }
     },
     async updatePassword(password) {
       const { error } = await auth!.updateUser({ password }).catch((e: unknown) => ({ error: e }))
-      if (error) throw toProblem(error)
+      if (error && !samePassword(error)) throw toProblem(error)
       setRecovery(false)
     },
     async signOut() { await auth?.signOut() },
