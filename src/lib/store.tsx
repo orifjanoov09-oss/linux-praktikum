@@ -21,7 +21,7 @@ export type Theme = 'dark' | 'light'
 export interface Account { id: string; email: string }
 
 /** Supabase error codes the UI explains; everything else is reported as a generic failure. */
-export type AuthFailure = 'invalid_credentials' | 'email_not_confirmed' | 'user_already_exists' | 'weak_password' | 'rate_limit' | 'network' | 'unknown'
+export type AuthFailure = 'invalid_credentials' | 'email_not_confirmed' | 'user_already_exists' | 'weak_password' | 'bad_code' | 'rate_limit' | 'network' | 'unknown'
 export class AuthProblem extends Error { constructor(public reason: AuthFailure) { super(reason) } }
 function toProblem(e: unknown): AuthProblem {
   const code = (e as { code?: string })?.code ?? ''
@@ -30,6 +30,7 @@ function toProblem(e: unknown): AuthProblem {
   if (code === 'email_not_confirmed') return new AuthProblem('email_not_confirmed')
   if (code === 'user_already_exists' || code === 'email_exists') return new AuthProblem('user_already_exists')
   if (code === 'weak_password') return new AuthProblem('weak_password')
+  if (code === 'otp_expired' || code === 'otp_disabled') return new AuthProblem('bad_code')
   if (code.startsWith('over_') || status === 429) return new AuthProblem('rate_limit')
   if (e instanceof TypeError || status === 0) return new AuthProblem('network')
   return new AuthProblem('unknown')
@@ -45,8 +46,14 @@ interface Ctx {
   signIn(email: string, password: string): Promise<void>
   /** Resolves to true when the account still has to be confirmed by e-mail. */
   signUp(email: string, password: string): Promise<boolean>
+  /** Finishes sign-up with the code from the confirmation e-mail. */
+  confirmSignUp(email: string, code: string): Promise<void>
+  resendSignUp(email: string): Promise<void>
   signInWithGithub(): Promise<void>
+  /** E-mails a one-time code for a password reset. */
   sendReset(email: string): Promise<void>
+  /** Checks the code from the e-mail and sets the new password: works on any device, no link to open. */
+  resetWithCode(email: string, code: string, password: string): Promise<void>
   updatePassword(password: string): Promise<void>
   signOut(): Promise<void>
   progress: Progress
@@ -135,6 +142,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       if (error) throw toProblem(error)
       return !data?.session
     },
+    async confirmSignUp(email, code) {
+      const { error } = await auth!.verifyOtp({ email, token: code, type: 'signup' }).catch((e: unknown) => ({ error: e }))
+      if (error) throw toProblem(error)
+    },
+    async resendSignUp(email) {
+      const { error } = await auth!.resend({ type: 'signup', email }).catch((e: unknown) => ({ error: e }))
+      if (error) throw toProblem(error)
+    },
     async signInWithGithub() {
       const { error } = await auth!.signInWithOAuth({ provider: 'github', options: { redirectTo: redirectUrl() } }).catch((e: unknown) => ({ error: e }))
       if (error) throw toProblem(error)
@@ -142,6 +157,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     async sendReset(email) {
       const { error } = await auth!.resetPasswordForEmail(email, { redirectTo: redirectUrl() }).catch((e: unknown) => ({ error: e }))
       if (error) throw toProblem(error)
+    },
+    async resetWithCode(email, code, password) {
+      const { error } = await auth!.verifyOtp({ email, token: code, type: 'recovery' }).catch((e: unknown) => ({ error: e }))
+      if (error) throw toProblem(error)
+      // the code signed the user in; if the password is then refused, stay on the new-password form
+      const saved = await auth!.updateUser({ password }).catch((e: unknown) => ({ error: e }))
+      if (saved.error) { setRecovery(true); throw toProblem(saved.error) }
     },
     async updatePassword(password) {
       const { error } = await auth!.updateUser({ password }).catch((e: unknown) => ({ error: e }))
