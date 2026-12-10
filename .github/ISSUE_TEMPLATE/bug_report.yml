@@ -1,0 +1,26 @@
+name: Bug report
+description: Something in the app or the terminal emulator does not work
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected and what you got. For emulator bugs, give the exact command and, if possible, what real bash prints.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: "1. Open chapter 5, topic ...\n2. Type ..."
+  - type: input
+    id: browser
+    attributes:
+      label: Browser and OS
+      placeholder: Firefox 130 on Windows 11
+  - type: dropdown
+    id: lang
+    attributes:
+      label: Interface language
+      options: [Uzbek, Russian]

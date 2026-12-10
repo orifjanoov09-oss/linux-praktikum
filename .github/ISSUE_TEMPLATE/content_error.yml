@@ -1,0 +1,34 @@
+name: Content error
+description: Wrong lesson text, unsolvable or wrongly checked exercise, bad example output
+labels: [content]
+body:
+  - type: dropdown
+    id: lang
+    attributes:
+      label: Language
+      options: [Uzbek, Russian]
+    validations:
+      required: true
+  - type: input
+    id: chapter
+    attributes:
+      label: Chapter
+      placeholder: "5 - Working with commands"
+    validations:
+      required: true
+  - type: input
+    id: topic
+    attributes:
+      label: Topic id and exercise id
+      description: Shown in the page URL and in the source, for example `fs-tree` / `s2-1-4`.
+  - type: textarea
+    id: wrong
+    attributes:
+      label: What is wrong
+      description: Quote the text, or the command you typed that was rejected although it is correct.
+    validations:
+      required: true
+  - type: textarea
+    id: fix
+    attributes:
+      label: Suggested fix

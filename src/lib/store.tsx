@@ -1,0 +1,197 @@
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { allTasks, allTopics, readyChapters, scenarioId } from '../content'
+import { enroll, grade, mergeRev, type Rev } from './review'
+import type { Session } from '@supabase/auth-js'
+import { auth, HttpError, mergeProgress, redirectUrl } from './supabase'
+
+const PROGRESS_KEY = 'lp.progress'
+const THEME_KEY = 'lp.theme'
+
+const safe = {
+  get: (k: string) => { try { return localStorage.getItem(k) } catch { return null } },
+  set: (k: string, v: string) => { try { localStorage.setItem(k, v) } catch { /* private mode */ } },
+}
+
+export interface Progress { solved: string[]; exams: string[]; rev: Rev }
+const emptyProgress = (): Progress => ({ solved: [], exams: [], rev: {} })
+const union = (a: string[], b: string[]) => [...new Set([...a, ...b])]
+
+export type SyncState = 'local' | 'syncing' | 'ok' | 'offline'
+export type Theme = 'dark' | 'light'
+export interface Account { id: string; email: string }
+
+/** Supabase error codes the UI explains; everything else is reported as a generic failure. */
+export type AuthFailure = 'invalid_credentials' | 'email_not_confirmed' | 'user_already_exists' | 'weak_password' | 'rate_limit' | 'network' | 'unknown'
+export class AuthProblem extends Error { constructor(public reason: AuthFailure) { super(reason) } }
+function toProblem(e: unknown): AuthProblem {
+  const code = (e as { code?: string })?.code ?? ''
+  const status = (e as { status?: number })?.status
+  if (code === 'invalid_credentials') return new AuthProblem('invalid_credentials')
+  if (code === 'email_not_confirmed') return new AuthProblem('email_not_confirmed')
+  if (code === 'user_already_exists' || code === 'email_exists') return new AuthProblem('user_already_exists')
+  if (code === 'weak_password') return new AuthProblem('weak_password')
+  if (code.startsWith('over_') || status === 429) return new AuthProblem('rate_limit')
+  if (e instanceof TypeError || status === 0) return new AuthProblem('network')
+  return new AuthProblem('unknown')
+}
+
+interface Ctx {
+  /** Signed-in account, or null for a guest whose progress lives only in this browser. */
+  user: Account | null
+  /** False until the stored session has been read: avoids flashing the guest state on load. */
+  authReady: boolean
+  /** The user came back from a password-reset e-mail and must choose a new password. */
+  recovery: boolean
+  signIn(email: string, password: string): Promise<void>
+  /** Resolves to true when the account still has to be confirmed by e-mail. */
+  signUp(email: string, password: string): Promise<boolean>
+  signInWithGithub(): Promise<void>
+  sendReset(email: string): Promise<void>
+  updatePassword(password: string): Promise<void>
+  signOut(): Promise<void>
+  progress: Progress
+  markSolved(id: string): boolean
+  markExam(id: string): void
+  /** Outcome of a review: remembered or not. */
+  gradeReview(topicId: string, ok: boolean): void
+  resetProgress(): void
+  sync: SyncState
+  theme: Theme
+  setTheme(t: Theme): void
+}
+const StoreCtx = createContext<Ctx>(null as never)
+export const useStore = () => useContext(StoreCtx)
+
+export function StoreProvider({ children }: { children: ReactNode }) {
+  const [session, setSession] = useState<Session | null>(null)
+  const [authReady, setAuthReady] = useState(!auth)
+  const [recovery, setRecovery] = useState(false)
+  const [progress, setProgress] = useState<Progress>(() => {
+    try { return { ...emptyProgress(), ...JSON.parse(safe.get(PROGRESS_KEY) ?? '{}') } } catch { return emptyProgress() }
+  })
+  const [sync, setSync] = useState<SyncState>('local')
+  const [theme, setThemeState] = useState<Theme>(() => (safe.get(THEME_KEY) as Theme) || (window.matchMedia?.('(prefers-color-scheme: light)').matches ? 'light' : 'dark'))
+  const timer = useRef<number>(0)
+  const latest = useRef(progress)
+  latest.current = progress
+
+  useEffect(() => { document.documentElement.dataset.theme = theme; safe.set(THEME_KEY, theme) }, [theme])
+  useEffect(() => { safe.set(PROGRESS_KEY, JSON.stringify(progress)) }, [progress])
+
+  useEffect(() => {
+    if (!auth) return
+    const { data } = auth.onAuthStateChange((event, s) => {
+      setSession(s)
+      setAuthReady(true)
+      if (event === 'PASSWORD_RECOVERY') setRecovery(true)
+      if (!s) setSync('local')
+    })
+    return () => data.subscription.unsubscribe()
+  }, [])
+
+  const push = useCallback(async () => {
+    if (!auth) return
+    const { data } = await auth.getSession()
+    if (!data.session) return
+    setSync('syncing')
+    try {
+      const server = await mergeProgress(data.session, latest.current)
+      setProgress(p => ({ solved: union(p.solved, server.solved), exams: union(p.exams, server.exams), rev: mergeRev(p.rev, server.rev) }))
+      setSync('ok')
+    } catch (e) {
+      setSync('offline')
+      if (e instanceof HttpError && e.status === 401) await auth.signOut()
+    }
+  }, [])
+
+  // on sign-in and on start: merge the account's progress with this browser's
+  const userId = session?.user.id
+  useEffect(() => { if (userId) void push() }, [userId, push])
+
+  const schedule = useCallback(() => {
+    if (!userId) return
+    window.clearTimeout(timer.current)
+    timer.current = window.setTimeout(() => void push(), 600)
+  }, [userId, push])
+
+  useEffect(() => {
+    const rev = enroll(progress.rev, allTopics(), new Set(progress.solved))
+    if (rev === progress.rev) return
+    setProgress(p => ({ ...p, rev: mergeRev(p.rev, rev) }))
+    latest.current = { ...latest.current, rev: mergeRev(latest.current.rev, rev) }
+    schedule()
+  }, [progress.solved, progress.rev]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const value = useMemo<Ctx>(() => ({
+    user: session ? { id: session.user.id, email: session.user.email ?? '' } : null,
+    authReady,
+    recovery,
+    async signIn(email, password) {
+      const { error } = await auth!.signInWithPassword({ email, password }).catch((e: unknown) => ({ error: e }))
+      if (error) throw toProblem(error)
+    },
+    async signUp(email, password) {
+      const { data, error } = await auth!.signUp({ email, password, options: { emailRedirectTo: redirectUrl() } }).catch((e: unknown) => ({ data: null, error: e }))
+      if (error) throw toProblem(error)
+      return !data?.session
+    },
+    async signInWithGithub() {
+      const { error } = await auth!.signInWithOAuth({ provider: 'github', options: { redirectTo: redirectUrl() } }).catch((e: unknown) => ({ error: e }))
+      if (error) throw toProblem(error)
+    },
+    async sendReset(email) {
+      const { error } = await auth!.resetPasswordForEmail(email, { redirectTo: redirectUrl() }).catch((e: unknown) => ({ error: e }))
+      if (error) throw toProblem(error)
+    },
+    async updatePassword(password) {
+      const { error } = await auth!.updateUser({ password }).catch((e: unknown) => ({ error: e }))
+      if (error) throw toProblem(error)
+      setRecovery(false)
+    },
+    async signOut() { await auth?.signOut() },
+    progress,
+    markSolved(id) {
+      if (latest.current.solved.includes(id)) return false
+      setProgress(p => ({ ...p, solved: [...p.solved, id] }))
+      latest.current = { ...latest.current, solved: [...latest.current.solved, id] }
+      schedule()
+      return true
+    },
+    markExam(id) {
+      if (latest.current.exams.includes(id)) return
+      setProgress(p => ({ ...p, exams: [...p.exams, id] }))
+      latest.current = { ...latest.current, exams: [...latest.current.exams, id] }
+      schedule()
+    },
+    gradeReview(topicId, ok) {
+      const rev = grade(latest.current.rev, topicId, ok)
+      setProgress(p => ({ ...p, rev }))
+      latest.current = { ...latest.current, rev }
+      schedule()
+    },
+    resetProgress() { setProgress(emptyProgress()); latest.current = emptyProgress() },
+    sync,
+    theme,
+    setTheme: setThemeState,
+  }), [session, authReady, recovery, progress, sync, theme, schedule])
+
+  return <StoreCtx.Provider value={value}>{children}</StoreCtx.Provider>
+}
+
+/** XP per stage: reading a ready answer is worth less than doing it yourself. */
+export const XP: Record<string, number> = { predict: 5, choose: 5, repeat: 10, fix: 15, do: 20 }
+export const SCENARIO_XP = 50
+export function useStats() {
+  const { progress } = useStore()
+  return useMemo(() => {
+    const known = allTasks()
+    const scen = readyChapters().filter(c => c.scenario).map(scenarioId)
+    // progress may hold ids of tasks no longer in the course: skip them
+    const ids = new Set([...known.map(t => t.id), ...scen])
+    const solved = new Set(progress.solved.filter(id => ids.has(id)))
+    let xp = 0
+    for (const t of known) if (solved.has(t.id)) xp += XP[t.stage]
+    for (const id of scen) if (solved.has(id)) xp += SCENARIO_XP
+    return { xp, level: Math.floor(xp / 120) + 1, intoLevel: xp % 120, solved }
+  }, [progress])
+}

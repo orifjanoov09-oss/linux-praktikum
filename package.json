@@ -1,0 +1,44 @@
+{
+  "name": "linux-praktikum",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Interactive course for learning the Linux command line, with a bash emulator that runs in the browser",
+  "license": "MIT",
+  "author": "daw1k",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/orifjanoov09-oss/linux-praktikum.git"
+  },
+  "homepage": "https://orifjanoov09-oss.github.io/linux-praktikum/",
+  "bugs": {
+    "url": "https://github.com/orifjanoov09-oss/linux-praktikum/issues"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "typecheck": "tsc --noEmit",
+    "build": "tsc --noEmit && vite build",
+    "test": "vitest run",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "@fontsource-variable/golos-text": "^5.3.1",
+    "@fontsource-variable/jetbrains-mono": "^5.3.1",
+    "@supabase/auth-js": "^2.120.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-router-dom": "^7.18.6"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.6",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.0",
+    "typescript": "^7.0.2",
+    "vite": "^8.3.8",
+    "vitest": "^5.1.1"
+  }
+}

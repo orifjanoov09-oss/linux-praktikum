@@ -1,0 +1,24 @@
+name: Translation
+description: Propose or claim a translation, or report a translation problem
+labels: [translation]
+body:
+  - type: input
+    id: lang
+    attributes:
+      label: Language
+      placeholder: Uzbek (Latin)
+    validations:
+      required: true
+  - type: input
+    id: scope
+    attributes:
+      label: Chapters
+      description: Which chapters you want to translate or which text needs fixing.
+      placeholder: "Chapters 6-8"
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: Notes
+      description: Terminology questions, glossary suggestions, anything else.

@@ -1,0 +1,11 @@
+node_modules
+dist
+coverage
+.env.local
+.env.*.local
+.claude
+.dev-progress.json
+design/
+scratch
+*.log
+.DS_Store

@@ -1,0 +1,131 @@
+import type { Chapter } from '../types'
+import { term, pick, BOOK } from './kit'
+
+export const ch16: Chapter = {
+  id: 16, book: 'shotts', title: 'Сеть', ref: { url: BOOK },
+  summary: 'Диагностика сети (ip, ping, traceroute, host), загрузка файлов (curl, wget) и работа на удалённой машине (ssh, scp, ключи).',
+  topics: [
+    {
+      id: 'net-diag',
+      title: 'Диагностика: ip, ping, traceroute, host',
+      lead: '«Интернет не работает» — это не диагноз. Четыре команды за минуту показывают, где именно обрыв: у вас, у роутера, в DNS или у сайта.',
+      model: [
+        '`ip a` (address) — сетевые интерфейсы и их адреса. **lo** — петля, сам компьютер (127.0.0.1). **eth0** (или wlan0) — сетевая карта; строка `inet 192.168.1.23/24` — ваш адрес в локальной сети. `ip route` — куда отправляются пакеты; `default via 192.168.1.1` — шлюз (роутер).',
+        '`ping узел` проверяет, отвечает ли узел, и сколько идёт ответ (time=… ms). В Linux ping бесконечен — останавливают **Ctrl+C**, либо сразу задают число пакетов: `ping -c 3 узел`.',
+        '`host имя` (или `nslookup имя`) спрашивает у **DNS** — «телефонной книги» интернета — IP-адрес по имени. Если ping по IP работает, а по имени нет — проблема в DNS.',
+        '`traceroute узел` показывает путь пакетов: каждый «прыжок» (hop) — маршрутизатор по дороге. Звёздочки `* * *` — узел не ответил (часто это нормально). Пакет traceroute обычно нужно установить.',
+        'Порядок диагностики: свой адрес (`ip a`) → шлюз (`ping 192.168.1.1`) → внешний IP (`ping 8.8.8.8`) → имя (`ping example.com`, `host example.com`).',
+      ],
+      syntax: { synopsis: 'ip a   ip route   ping -c N узел   host имя   traceroute узел', options: [['ip a', 'адреса интерфейсов', 'какой у меня IP'], ['ip route', 'маршруты, шлюз', 'куда идут пакеты'], ['ping -c 3', 'три пакета и стоп', 'узел жив?'], ['host / nslookup', 'имя → IP', 'работает ли DNS'], ['traceroute', 'путь до узла', 'где обрыв']] },
+      examples: [
+        { title: 'Мой адрес', cmd: 'ip a', out: '1: lo: <LOOPBACK,UP,LOWER_UP> mtu 65536 qdisc noqueue state UNKNOWN group default qlen 1000', note: 'Ищите строку inet у eth0 — это ваш адрес.' },
+        { title: 'Шлюз', cmd: 'ip route', out: 'default via 192.168.1.1 dev eth0 proto dhcp src 192.168.1.23 metric 100', note: '192.168.1.1 — роутер.' },
+        { title: 'Узел отвечает?', cmd: 'ping -c 2 example.com', out: 'PING example.com (93.184.216.34) 56(84) bytes of data.', note: 'В конце — статистика: сколько пакетов дошло.', live: true },
+        { title: 'DNS', cmd: 'host example.com', out: 'example.com has address 93.184.216.34', note: 'Имя превратилось в адрес.' },
+      ],
+      confuse: [
+        { a: ['ping', 'узел отвечает?'], b: ['host', 'какой у имени IP?'], rule: 'ping — связь, host — DNS.' },
+        { a: ['127.0.0.1 (lo)', 'сам компьютер'], b: ['192.168.1.23 (eth0)', 'адрес в сети'], rule: 'localhost — это вы сами.' },
+      ],
+      errors: [{ msg: 'ping: example.com: Name or service not known', why: 'Не работает DNS или опечатка в имени. Попробуйте ping 8.8.8.8.' }, { msg: 'ping не останавливается', why: 'Ctrl+C, или в следующий раз ping -c 3.' }],
+      quiz: [
+        { q: 'ping 8.8.8.8 работает, а ping example.com — «Name or service not known». Где проблема?', options: ['Нет сети', 'DNS', 'Сайт упал', 'Нет прав'], answer: 1, why: 'Связь есть, не работает перевод имени в адрес.' },
+        { q: 'Как отправить ровно 4 пакета ping?', options: ['ping 4 host', 'ping -c 4 host', 'ping -n 4 host', 'ping host 4'], answer: 1, why: '-c — count.' },
+      ],
+      tasks: [
+        term('s16-1-1', 'repeat', 'Покажите адреса сетевых интерфейсов.', { checks: [{ cmd: '^\\s*ip\\s+a(ddr(ess)?)?\\b' }, { out: 'inet 192\\.168\\.1\\.23' }], hints: ['ip a'], solution: ['ip a'] }),
+        term('s16-1-2', 'do', 'Отправьте ровно 3 пакета ping узлу example.com.', { checks: [{ cmd: 'ping\\s+-c\\s*3\\s+example\\.com' }, { out: '3 packets transmitted' }], hints: ['ping -c 3 example.com'], solution: ['ping -c 3 example.com'] }),
+        term('s16-1-3', 'do', 'Узнайте адрес шлюза (роутера) по таблице маршрутов.', { checks: [{ cmd: '^\\s*ip\\s+r(oute)?' }, { out: 'default via 192\\.168\\.1\\.1' }], hints: ['ip route'], solution: ['ip route'] }),
+        pick('s16-1-4', 'predict', 'Что вы увидите?', ['Ошибку', 'Ответы от 127.0.0.1 — компьютер пингует сам себя', 'Ответы от роутера', 'Ничего'], 1, 'localhost — петлевой интерфейс lo.', 'ping -c 1 localhost'),
+        term('s16-1-5', 'do', 'Узнайте через DNS IP-адрес github.com.', { checks: [{ cmd: '(host|nslookup)\\s+github\\.com' }, { out: '140\\.82\\.121\\.3' }], hints: ['host github.com'], solution: ['host github.com'] }),
+        term('s16-1-6', 'do', 'Установите пакет traceroute и посмотрите путь до example.com.', { checks: [{ pkg: 'traceroute' }, { out: 'traceroute to example\\.com' }], hints: ['sudo apt install traceroute', 'traceroute example.com'], solution: ['sudo apt install traceroute', 'traceroute example.com'] }),
+        pick('s16-1-7', 'choose', 'Вы хотите понять, доходит ли пакет хотя бы до роутера. Что выбрать?', ['ping -c 3 192.168.1.1', 'host 192.168.1.1', 'ip a', 'curl 192.168.1.1'], 0, 'Шлюз — первая остановка.'),
+        term('s16-1-8', 'fix', 'ping запущен без ограничения и не останавливается сам. Наберите команду так, чтобы она отправила 2 пакета к 8.8.8.8 и завершилась.', { broken: 'ping -c 0 8.8.8.8', checks: [{ cmd: 'ping\\s+-c\\s*2\\s+8\\.8\\.8\\.8' }, { out: '2 packets transmitted' }], hints: ['-c задаёт число пакетов.'], solution: ['ping -c 2 8.8.8.8'] }),
+        pick('s16-1-9', 'predict', 'В выводе traceroute одна из строк — «3  * * *». Что это значит?', ['Сеть оборвана', 'Этот маршрутизатор не ответил на запрос, но пакеты идут дальше', 'Ошибка DNS', 'Конец маршрута'], 1, 'Многие узлы не отвечают traceroute, это нормально, если дальше путь продолжается.'),
+        term('s16-1-10', 'do', 'Проверьте, отвечает ли учебный сервер server в вашей локальной сети (2 пакета).', { checks: [{ cmd: 'ping\\s+-c\\s*2\\s+server' }, { out: '192\\.168\\.1\\.50' }], hints: ['ping -c 2 server'], solution: ['ping -c 2 server'] }),
+      ],
+    },
+    {
+      id: 'download',
+      title: 'Загрузка из сети: curl и wget',
+      lead: 'Скачать файл, проверить, отвечает ли сайт, заглянуть в заголовки ответа — всё это делается из терминала, без браузера.',
+      model: [
+        '`curl адрес` выводит ответ сервера **на экран** (в stdout) — удобно для конвейеров: `curl -s адрес | grep …`. `-s` (silent) убирает индикатор загрузки.',
+        'Сохранить в файл: `curl -o имя адрес` (своё имя) или `curl -O адрес` (имя из адреса). `curl -I адрес` — только **заголовки** ответа: код (200 OK, 404 Not Found), тип, размер.',
+        '`wget адрес` сразу **сохраняет** файл в текущий каталог и показывает прогресс. `wget -O имя адрес` — под своим именем, `-q` — молча. wget умеет докачивать (`-c`) и скачивать сайты рекурсивно.',
+        'Правило выбора: нужно обработать ответ в конвейере или посмотреть заголовки — curl; просто скачать файл — wget (или curl -O).',
+      ],
+      syntax: { synopsis: 'curl [-sIoO] адрес   wget [-qO] адрес', options: [['curl URL', 'ответ на экран', 'в конвейер'], ['curl -o file URL', 'в файл с именем', 'сохранить'], ['curl -O URL', 'в файл с именем из URL', 'скачать'], ['curl -I URL', 'заголовки', 'жив ли сайт, код ответа'], ['wget URL', 'скачать в файл', 'загрузка с прогрессом']] },
+      examples: [
+        { title: 'Заголовки', cmd: 'curl -I https://example.com', out: 'HTTP/1.1 200 OK', note: '200 — всё хорошо.' },
+        { title: 'Скачать', cmd: 'curl -O https://example.com/data.csv', out: '% Total % Received % Xferd Average Speed Time Time Time Current', note: 'Файл data.csv появится в текущем каталоге.' },
+      ],
+      confuse: [
+        { a: ['curl URL', 'выводит на экран'], b: ['wget URL', 'сохраняет в файл'], rule: 'curl без -o/-O ничего не сохраняет.' },
+        { a: ['curl -o имя', 'маленькая o — своё имя'], b: ['curl -O', 'большая O — имя из адреса'], rule: 'Регистр важен.' },
+      ],
+      errors: [{ msg: 'curl: (6) Could not resolve host', why: 'Опечатка в адресе или не работает DNS.' }],
+      quiz: [{ q: 'Как быстро проверить код ответа сайта?', options: ['curl -I URL', 'wget URL', 'ping URL', 'host URL'], answer: 0, why: 'Первая строка заголовков — код ответа.' }],
+      tasks: [
+        term('s16-2-1', 'repeat', 'Выведите на экран страницу https://example.com.', { checks: [{ cmd: 'curl\\s+(-s\\s+)?https://example\\.com' }, { out: '<!doctype html>' }], hints: ['curl https://example.com'], solution: ['curl https://example.com'] }),
+        term('s16-2-2', 'do', 'Скачайте https://example.com/data.csv под тем же именем с помощью curl.', { checks: [{ file: '/home/learner/data.csv', exists: true }, { cmd: 'curl' }], hints: ['curl -O https://example.com/data.csv'], solution: ['curl -O https://example.com/data.csv'] }),
+        term('s16-2-3', 'do', 'Скачайте https://example.com в файл page.html с помощью wget.', { checks: [{ file: '/home/learner/page.html', has: 'example.com' }, { cmd: 'wget' }], hints: ['wget -O page.html https://example.com'], solution: ['wget -O page.html https://example.com'] }),
+        pick('s16-2-4', 'predict', 'Что окажется в каталоге после этой команды?', ['Файл index.html', 'Ничего: curl вывел ответ на экран', 'Файл example.com', 'Ошибка'], 1, 'Без -o/-O curl пишет в stdout.', 'curl https://example.com'),
+        term('s16-2-5', 'do', 'Выведите только первую строку заголовков ответа https://example.com (код ответа).', { checks: [{ cmd: 'curl\\s+-s?I' }, { last: '^HTTP/1\\.1 200 OK$' }], hints: ['curl -sI https://example.com | head -1'], solution: ['curl -sI https://example.com | head -1'] }),
+        term('s16-2-6', 'fix', 'Команда должна сохранить страницу в site.html, но выводит её на экран. Исправьте.', { broken: 'curl https://example.com site.html', checks: [{ file: '/home/learner/site.html', has: 'example.com' }], hints: ['Имя файла задаётся ключом -o.'], solution: ['curl -o site.html https://example.com'] }),
+        term('s16-2-7', 'do', 'Получите страницу https://example.com через curl без индикатора и найдите в ней строку с тегом title.', { checks: [{ cmd: 'curl\\s+-s\\s+\\S+\\s*\\|\\s*grep' }, { last: '<title>example\\.com</title>' }], hints: ['curl -s https://example.com | grep title'], solution: ['curl -s https://example.com | grep title'] }),
+        pick('s16-2-8', 'choose', 'Нужно скачать большой файл, а связь рвётся. Что поможет докачать?', ['curl -I', 'wget -c', 'ping -c', 'host'], 1, '-c — continue.'),
+      ],
+    },
+    {
+      id: 'ssh',
+      title: 'Удалённая работа: ssh, scp, ключи',
+      lead: 'Серверы обслуживают удалённо: вы сидите за своим компьютером, а команды выполняются на машине в другом городе. Для этого есть ssh.',
+      model: [
+        '`ssh пользователь@узел` открывает зашифрованный сеанс на удалённой машине. Приглашение меняется (learner@server) — теперь всё, что вы набираете, выполняется **там**. Вернуться — `exit`. Учебный сервер называется **server**, пароль подойдёт любой.',
+        'При первом подключении ssh запоминает «отпечаток» сервера в `~/.ssh/known_hosts`. Обычно он спрашивает подтверждение (yes/no); если отпечаток потом изменится, ssh предупредит о возможной подмене.',
+        '`ssh узел команда` выполняет **одну команду** и сразу возвращается: `ssh server uptime`. Вывод приходит к вам — его можно отправить в конвейер.',
+        '`scp` копирует файлы через ssh. Удалённый путь пишут как `узел:путь` (путь от домашнего каталога): `scp файл server:backup/` — туда, `scp server:notes.txt .` — оттуда. Каталоги — с `-r`.',
+        'Вход по **ключу** вместо пароля: `ssh-keygen` создаёт пару ключей в `~/.ssh` (закрытый id_ed25519 никому не отдают, открытый .pub — можно), а `ssh-copy-id server` кладёт открытый ключ на сервер. Дальше ssh входит без пароля — удобно и безопаснее.',
+      ],
+      syntax: { synopsis: 'ssh [-p порт] [польз@]узел [команда]   scp [-r] откуда куда   ssh-keygen   ssh-copy-id узел', options: [['ssh server', 'войти на сервер', 'работать там'], ['ssh server cmd', 'одна команда', 'быстрый вопрос серверу'], ['scp f server:dir/', 'скопировать туда', 'выложить файл'], ['scp server:f .', 'скопировать оттуда', 'забрать файл'], ['ssh-keygen; ssh-copy-id', 'вход по ключу', 'без пароля']] },
+      examples: [
+        { title: 'Одна команда на сервере', cmd: 'ssh server hostname', out: 'server', note: 'hostname выполнился на сервере.' },
+        { title: 'Файл на сервер', cmd: 'scp Documents/todo.txt server:backup/', out: 'todo.txt 100% 58 1.2KB/s 00:00', note: 'Копия легла в ~/backup на сервере.' },
+      ],
+      confuse: [
+        { a: ['ssh server', 'войти и работать там'], b: ['ssh server команда', 'выполнить одну и вернуться'], rule: 'Есть команда — сеанс не открывается.' },
+        { a: ['scp f server:', 'путь от дома на сервере'], b: ['scp f server', 'без двоеточия — это просто локальный файл «server»!'], rule: 'Двоеточие отличает удалённый путь.' },
+        { a: ['id_ed25519', 'закрытый ключ — только у вас'], b: ['id_ed25519.pub', 'открытый — кладут на серверы'], rule: 'Никогда не отправляйте файл без .pub.' },
+      ],
+      errors: [{ msg: 'Permission denied (publickey,password)', why: 'Неверный пароль или пользователь.' }, { msg: 'Could not resolve hostname', why: 'Опечатка в имени сервера или нет записи DNS.' }, { msg: 'Connection refused', why: 'На этом узле не запущен сервер ssh или закрыт порт 22.' }],
+      quiz: [
+        { q: 'Какой файл можно спокойно скопировать на сервер?', options: ['~/.ssh/id_ed25519', '~/.ssh/id_ed25519.pub', '~/.ssh/known_hosts', 'любой'], answer: 1, why: 'Открытый ключ .pub; закрытый — секрет.' },
+        { q: 'Как скопировать файл report.txt с сервера в текущий каталог?', options: ['scp report.txt server:', 'scp server:report.txt .', 'ssh server report.txt', 'cp server:report.txt .'], answer: 1, why: 'Сначала откуда, потом куда.' },
+      ],
+      tasks: [
+        term('s16-3-1', 'repeat', 'Выполните на сервере server одну команду uptime.', { checks: [{ cmd: 'ssh\\s+(learner@)?server\\s+uptime' }, { out: 'load average' }], hints: ['ssh server uptime (пароль — любой)'], solution: ['ssh server uptime'] }),
+        term('s16-3-2', 'do', 'Войдите на сервер, посмотрите, что лежит в домашнем каталоге, и вернитесь обратно.', { checks: [{ cmd: '^\\s*ssh\\s+(learner@)?server\\s*$' }, { out: 'backup\\s+notes\\.txt' }, { out: 'Connection to server closed' }], hints: ['ssh server; ls; exit'], solution: ['ssh server', 'ls', 'exit'] }),
+        term('s16-3-3', 'do', 'Скопируйте Documents/report.txt на сервер в каталог backup.', { checks: [{ remote: '/home/learner/backup/report.txt', exists: true }], hints: ['scp Documents/report.txt server:backup/'], solution: ['scp Documents/report.txt server:backup/'] }),
+        term('s16-3-4', 'do', 'Заберите с сервера файл notes.txt (лежит в домашнем каталоге сервера) к себе под именем server-notes.txt.', { checks: [{ file: '/home/learner/server-notes.txt', has: 'notes on the server' }], hints: ['scp server:notes.txt server-notes.txt'], solution: ['scp server:notes.txt server-notes.txt'] }),
+        term('s16-3-5', 'fix', 'Файл должен уйти на сервер, но команда создала локальную копию. Исправьте.', { broken: 'scp Documents/todo.txt server', checks: [{ remote: '/home/learner/todo.txt', exists: true }], hints: ['Удалённый путь пишется с двоеточием: server:'], solution: ['scp Documents/todo.txt server:'] }),
+        pick('s16-3-6', 'predict', 'Что выведет команда?', ['linux', 'server', 'Ошибку', 'learner'], 1, 'hostname выполняется на сервере.', 'ssh server hostname'),
+        term('s16-3-7', 'do', 'Настройте вход по ключу: создайте ключ ed25519 и передайте его на server.', { checks: [{ file: '/home/learner/.ssh/id_ed25519.pub', exists: true }, { remote: '/home/learner/.ssh/authorized_keys', has: 'ssh-ed25519' }], hints: ['ssh-keygen -t ed25519', 'ssh-copy-id server'], solution: ['ssh-keygen -t ed25519', 'ssh-copy-id server'] }),
+        term('s16-3-8', 'do', 'Скопируйте весь каталог projects на сервер (в домашний каталог) и проверьте одной ssh-командой, что он там.', { checks: [{ remote: '/home/learner/projects/web/index.html', exists: true }, { cmd: 'ssh\\s+(learner@)?server\\s+ls' }], hints: ['scp -r projects server:', 'ssh server ls projects'], solution: ['scp -r projects server:', 'ssh server ls projects'] }),
+        term('s16-3-9', 'do', 'Найдите в журнале сервера /var/log/syslog строки про sshd, не входя на сервер интерактивно.', { checks: [{ cmd: 'ssh\\s+(learner@)?server\\s+.*grep' }, { out: 'Accepted password for learner' }], hints: ["ssh server 'grep sshd /var/log/syslog'"], solution: ["ssh server 'grep sshd /var/log/syslog'"] }),
+        pick('s16-3-10', 'choose', 'Нужно часто заходить на сервер скриптом без ввода пароля. Что сделать?', ['Записать пароль в скрипт', 'ssh-keygen и ssh-copy-id', 'Отключить пароль на сервере', 'Использовать telnet'], 1, 'Ключи — стандартный способ.'),
+      ],
+    },
+  ],
+  scenario: {
+    title: 'Резервная копия на удалённый сервер',
+    intro: 'Ваши документы должны храниться не только на ноутбуке. Настройте доступ к серверу и выложите копию.',
+    files: {},
+    steps: [
+      { goal: 'Убедитесь, что сервер server отвечает (3 пакета).', checks: [{ out: '3 packets transmitted' }], hint: 'ping -c 3 server', solution: ['ping -c 3 server'] },
+      { goal: 'Создайте ключ ssh и передайте его на сервер, чтобы входить без пароля.', checks: [{ remote: '/home/learner/.ssh/authorized_keys', has: 'ssh-ed25519' }], hint: 'ssh-keygen -t ed25519; ssh-copy-id server', solution: ['ssh-keygen -t ed25519', 'ssh-copy-id server'] },
+      { goal: 'Скопируйте каталог Documents на сервер в backup/.', checks: [{ remote: '/home/learner/backup/Documents/notes.txt', exists: true }], hint: 'scp -r Documents server:backup/', solution: ['scp -r Documents server:backup/'] },
+      { goal: 'Одной ssh-командой покажите содержимое backup/Documents на сервере.', checks: [{ cmd: 'ssh\\s+(learner@)?server\\s+ls' }, { out: 'notes\\.txt\\s+report\\.txt\\s+todo\\.txt' }], hint: 'ssh server ls backup/Documents', solution: ['ssh server ls backup/Documents'] },
+    ],
+  },
+}

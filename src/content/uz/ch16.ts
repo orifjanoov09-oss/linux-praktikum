@@ -1,0 +1,131 @@
+import type { Chapter } from '../types'
+import { term, pick, BOOK } from './kit'
+
+export const ch16: Chapter = {
+  id: 16, book: 'shotts', title: 'Tarmoq', ref: { url: BOOK },
+  summary: 'Tarmoq diagnostikasi (ip, ping, traceroute, host), fayllarni yuklab olish (curl, wget) va masofaviy kompyuterda ishlash (ssh, scp, kalitlar).',
+  topics: [
+    {
+      id: 'net-diag',
+      title: 'Diagnostika: ip, ping, traceroute, host',
+      lead: '«Internet ishlamayapti» — bu tashxis emas. Toʻrtta buyruq bir daqiqada uzilish aynan qayerdaligini koʻrsatadi: sizda, routerda, DNS da yoki saytda.',
+      model: [
+        '`ip a` (address) — tarmoq interfeyslari va ularning manzillari. **lo** — halqa, kompyuterning oʻzi (127.0.0.1). **eth0** (yoki wlan0) — tarmoq kartasi; `inet 192.168.1.23/24` satri — mahalliy tarmoqdagi manzilingiz. `ip route` — paketlar qayerga joʻnatiladi; `default via 192.168.1.1` — shlyuz (router).',
+        '`ping tugun` tugun javob berayotganini va javob qancha vaqtda kelayotganini tekshiradi (time=… ms). Linuxda ping cheksiz ishlaydi: uni **Ctrl+C** bilan toʻxtatadilar yoki paketlar sonini oldindan beradilar: `ping -c 3 tugun`.',
+        '`host nom` (yoki `nslookup nom`) **DNS** dan, yaʼni internetning «telefon daftaridan» nom boʻyicha IP-manzilni soʻraydi. Agar IP boʻyicha ping ishlasa-yu, nom boʻyicha ishlamasa, muammo DNS da.',
+        '`traceroute tugun` paketlar yoʻlini koʻrsatadi: har bir «sakrash» (hop) — yoʻldagi marshrutizator. Yulduzchalar `* * *` — tugun javob bermadi (koʻpincha bu normal). traceroute paketini odatda oʻrnatish kerak.',
+        'Diagnostika tartibi: oʻz manzilingiz (`ip a`) → shlyuz (`ping 192.168.1.1`) → tashqi IP (`ping 8.8.8.8`) → nom (`ping example.com`, `host example.com`).',
+      ],
+      syntax: { synopsis: 'ip a   ip route   ping -c N tugun   host nom   traceroute tugun', options: [['ip a', 'interfeys manzillari', 'IP-manzilim qanday'], ['ip route', 'marshrutlar, shlyuz', 'paketlar qayerga ketadi'], ['ping -c 3', 'uchta paket va toʻxtash', 'tugun tirikmi?'], ['host / nslookup', 'nom → IP', 'DNS ishlayaptimi'], ['traceroute', 'tugungacha yoʻl', 'uzilish qayerda']] },
+      examples: [
+        { title: 'Mening manzilim', cmd: 'ip a', out: '1: lo: <LOOPBACK,UP,LOWER_UP> mtu 65536 qdisc noqueue state UNKNOWN group default qlen 1000', note: 'eth0 dagi inet satrini qidiring: bu sizning manzilingiz.' },
+        { title: 'Shlyuz', cmd: 'ip route', out: 'default via 192.168.1.1 dev eth0 proto dhcp src 192.168.1.23 metric 100', note: '192.168.1.1 — router.' },
+        { title: 'Tugun javob beryaptimi?', cmd: 'ping -c 2 example.com', out: 'PING example.com (93.184.216.34) 56(84) bytes of data.', note: 'Oxirida statistika: nechta paket yetib bordi.', live: true },
+        { title: 'DNS', cmd: 'host example.com', out: 'example.com has address 93.184.216.34', note: 'Nom manzilga aylandi.' },
+      ],
+      confuse: [
+        { a: ['ping', 'tugun javob beryaptimi?'], b: ['host', 'nomning IP si qanday?'], rule: 'ping — aloqa, host — DNS.' },
+        { a: ['127.0.0.1 (lo)', 'kompyuterning oʻzi'], b: ['192.168.1.23 (eth0)', 'tarmoqdagi manzil'], rule: 'localhost — bu oʻzingizsiz.' },
+      ],
+      errors: [{ msg: 'ping: example.com: Name or service not known', why: 'DNS ishlamayapti yoki nomda xato bor. ping 8.8.8.8 ni sinab koʻring.' }, { msg: 'ping toʻxtamayapti', why: 'Ctrl+C bosing yoki keyingi safar ping -c 3 yozing.' }],
+      quiz: [
+        { q: 'ping 8.8.8.8 ishlaydi, ping example.com esa «Name or service not known» deydi. Muammo qayerda?', options: ['Tarmoq yoʻq', 'DNS da', 'Sayt ishlamayapti', 'Huquq yoʻq'], answer: 1, why: 'Aloqa bor, nomni manzilga aylantirish ishlamayapti.' },
+        { q: 'Roppa-rosa 4 ta ping paketini qanday yuborish mumkin?', options: ['ping 4 host', 'ping -c 4 host', 'ping -n 4 host', 'ping host 4'], answer: 1, why: '-c — count.' },
+      ],
+      tasks: [
+        term('s16-1-1', 'repeat', 'Tarmoq interfeyslarining manzillarini koʻrsating.', { checks: [{ cmd: '^\\s*ip\\s+a(ddr(ess)?)?\\b' }, { out: 'inet 192\\.168\\.1\\.23' }], hints: ['ip a'], solution: ['ip a'] }),
+        term('s16-1-2', 'do', 'example.com tuguniga roppa-rosa 3 ta ping paketini yuboring.', { checks: [{ cmd: 'ping\\s+-c\\s*3\\s+example\\.com' }, { out: '3 packets transmitted' }], hints: ['ping -c 3 example.com'], solution: ['ping -c 3 example.com'] }),
+        term('s16-1-3', 'do', 'Marshrutlar jadvali boʻyicha shlyuz (router) manzilini bilib oling.', { checks: [{ cmd: '^\\s*ip\\s+r(oute)?' }, { out: 'default via 192\\.168\\.1\\.1' }], hints: ['ip route'], solution: ['ip route'] }),
+        pick('s16-1-4', 'predict', 'Siz nimani koʻrasiz?', ['Xatoni', '127.0.0.1 dan javoblar: kompyuter oʻzini oʻzi ping qilyapti', 'Routerdan javoblar', 'Hech narsa'], 1, 'localhost — lo halqa interfeysi.', 'ping -c 1 localhost'),
+        term('s16-1-5', 'do', 'github.com ning IP-manzilini DNS orqali bilib oling.', { checks: [{ cmd: '(host|nslookup)\\s+github\\.com' }, { out: '140\\.82\\.121\\.3' }], hints: ['host github.com'], solution: ['host github.com'] }),
+        term('s16-1-6', 'do', 'traceroute paketini oʻrnating va example.com gacha yoʻlni koʻring.', { checks: [{ pkg: 'traceroute' }, { out: 'traceroute to example\\.com' }], hints: ['sudo apt install traceroute', 'traceroute example.com'], solution: ['sudo apt install traceroute', 'traceroute example.com'] }),
+        pick('s16-1-7', 'choose', 'Paket hech boʻlmasa routergacha yetib borayotganini bilmoqchisiz. Nimani tanlaysiz?', ['ping -c 3 192.168.1.1', 'host 192.168.1.1', 'ip a', 'curl 192.168.1.1'], 0, 'Shlyuz — birinchi bekat.'),
+        term('s16-1-8', 'fix', 'ping cheklovsiz ishga tushirilgan va oʻzi toʻxtamayapti. Buyruqni shunday yozingki, u 8.8.8.8 ga 2 ta paket yuborib tugasin.', { broken: 'ping -c 0 8.8.8.8', checks: [{ cmd: 'ping\\s+-c\\s*2\\s+8\\.8\\.8\\.8' }, { out: '2 packets transmitted' }], hints: ['-c paketlar sonini belgilaydi.'], solution: ['ping -c 2 8.8.8.8'] }),
+        pick('s16-1-9', 'predict', 'traceroute natijasining bir satri — «3  * * *». Bu nimani anglatadi?', ['Tarmoq uzilgan', 'Bu marshrutizator soʻrovga javob bermadi, lekin paketlar davom etyapti', 'DNS xatosi', 'Marshrut oxiri'], 1, 'Koʻp tugunlar traceroute ga javob bermaydi; yoʻl keyin davom etsa, bu normal.'),
+        term('s16-1-10', 'do', 'Mahalliy tarmogʻingizdagi oʻquv serveri server javob berayotganini tekshiring (2 ta paket).', { checks: [{ cmd: 'ping\\s+-c\\s*2\\s+server' }, { out: '192\\.168\\.1\\.50' }], hints: ['ping -c 2 server'], solution: ['ping -c 2 server'] }),
+      ],
+    },
+    {
+      id: 'download',
+      title: 'Tarmoqdan yuklab olish: curl va wget',
+      lead: 'Faylni yuklab olish, sayt javob berayotganini tekshirish, javob sarlavhalariga qarash — hammasi brauzersiz, terminaldan bajariladi.',
+      model: [
+        '`curl manzil` server javobini **ekranga** (stdout ga) chiqaradi: konveyerlar uchun qulay: `curl -s manzil | grep …`. `-s` (silent) yuklash koʻrsatkichini olib tashlaydi.',
+        'Faylga saqlash: `curl -o nom manzil` (oʻz nomingiz bilan) yoki `curl -O manzil` (nom manzildan olinadi). `curl -I manzil` — javobning faqat **sarlavhalari**: kod (200 OK, 404 Not Found), tur, hajm.',
+        '`wget manzil` faylni darhol joriy katalogga **saqlaydi** va jarayonni koʻrsatadi. `wget -O nom manzil` — oʻz nomingiz bilan, `-q` — indamay. wget yuklashni davom ettira oladi (`-c`) va saytlarni rekursiv yuklab oladi.',
+        'Tanlash qoidasi: javobni konveyerda qayta ishlash yoki sarlavhalarni koʻrish kerak boʻlsa — curl; shunchaki fayl yuklab olish kerak boʻlsa — wget (yoki curl -O).',
+      ],
+      syntax: { synopsis: 'curl [-sIoO] manzil   wget [-qO] manzil', options: [['curl URL', 'javob ekranga', 'konveyerga'], ['curl -o file URL', 'nomli faylga', 'saqlash'], ['curl -O URL', 'URL dagi nom bilan faylga', 'yuklab olish'], ['curl -I URL', 'sarlavhalar', 'sayt tirikmi, javob kodi'], ['wget URL', 'faylga yuklab olish', 'jarayonli yuklash']] },
+      examples: [
+        { title: 'Sarlavhalar', cmd: 'curl -I https://example.com', out: 'HTTP/1.1 200 OK', note: '200 — hammasi joyida.' },
+        { title: 'Yuklab olish', cmd: 'curl -O https://example.com/data.csv', out: '% Total % Received % Xferd Average Speed Time Time Time Current', note: 'data.csv fayli joriy katalogda paydo boʻladi.' },
+      ],
+      confuse: [
+        { a: ['curl URL', 'ekranga chiqaradi'], b: ['wget URL', 'faylga saqlaydi'], rule: 'curl -o/-O siz hech narsa saqlamaydi.' },
+        { a: ['curl -o nom', 'kichik o — oʻz nomingiz'], b: ['curl -O', 'katta O — nom manzildan'], rule: 'Harf registri muhim.' },
+      ],
+      errors: [{ msg: 'curl: (6) Could not resolve host', why: 'Manzilda xato bor yoki DNS ishlamayapti.' }],
+      quiz: [{ q: 'Saytning javob kodini tez tekshirish uchun nima qilish kerak?', options: ['curl -I URL', 'wget URL', 'ping URL', 'host URL'], answer: 0, why: 'Sarlavhalarning birinchi satri — javob kodi.' }],
+      tasks: [
+        term('s16-2-1', 'repeat', 'https://example.com sahifasini ekranga chiqaring.', { checks: [{ cmd: 'curl\\s+(-s\\s+)?https://example\\.com' }, { out: '<!doctype html>' }], hints: ['curl https://example.com'], solution: ['curl https://example.com'] }),
+        term('s16-2-2', 'do', 'https://example.com/data.csv ni curl yordamida xuddi shu nom bilan yuklab oling.', { checks: [{ file: '/home/learner/data.csv', exists: true }, { cmd: 'curl' }], hints: ['curl -O https://example.com/data.csv'], solution: ['curl -O https://example.com/data.csv'] }),
+        term('s16-2-3', 'do', 'https://example.com ni wget yordamida page.html fayliga yuklab oling.', { checks: [{ file: '/home/learner/page.html', has: 'example.com' }, { cmd: 'wget' }], hints: ['wget -O page.html https://example.com'], solution: ['wget -O page.html https://example.com'] }),
+        pick('s16-2-4', 'predict', 'Bu buyruqdan keyin katalogda nima paydo boʻladi?', ['index.html fayli', 'Hech narsa: curl javobni ekranga chiqardi', 'example.com fayli', 'Xato'], 1, '-o/-O siz curl stdout ga yozadi.', 'curl https://example.com'),
+        term('s16-2-5', 'do', 'https://example.com javob sarlavhalarining faqat birinchi satrini (javob kodini) chiqaring.', { checks: [{ cmd: 'curl\\s+-s?I' }, { last: '^HTTP/1\\.1 200 OK$' }], hints: ['curl -sI https://example.com | head -1'], solution: ['curl -sI https://example.com | head -1'] }),
+        term('s16-2-6', 'fix', 'Buyruq sahifani site.html ga saqlashi kerak, lekin uni ekranga chiqaryapti. Tuzating.', { broken: 'curl https://example.com site.html', checks: [{ file: '/home/learner/site.html', has: 'example.com' }], hints: ['Fayl nomi -o kaliti bilan beriladi.'], solution: ['curl -o site.html https://example.com'] }),
+        term('s16-2-7', 'do', 'https://example.com sahifasini curl bilan koʻrsatkichsiz oling va undan title tegi bor satrni toping.', { checks: [{ cmd: 'curl\\s+-s\\s+\\S+\\s*\\|\\s*grep' }, { last: '<title>example\\.com</title>' }], hints: ['curl -s https://example.com | grep title'], solution: ['curl -s https://example.com | grep title'] }),
+        pick('s16-2-8', 'choose', 'Katta faylni yuklab olish kerak, aloqa esa uzilib qolyapti. Nima yuklashni davom ettirishga yordam beradi?', ['curl -I', 'wget -c', 'ping -c', 'host'], 1, '-c — continue.'),
+      ],
+    },
+    {
+      id: 'ssh',
+      title: 'Masofadan ishlash: ssh, scp, kalitlar',
+      lead: 'Serverlar masofadan xizmat koʻrsatiladi: siz oʻz kompyuteringiz oldida oʻtirasiz, buyruqlar esa boshqa shahardagi kompyuterda bajariladi. Buning uchun ssh bor.',
+      model: [
+        '`ssh foydalanuvchi@tugun` masofaviy kompyuterda shifrlangan seans ochadi. Taklif satri oʻzgaradi (learner@server): endi yozgan hamma narsangiz **oʻsha yerda** bajariladi. Qaytish — `exit`. Oʻquv serverining nomi — **server**, parol sifatida istalgani mos keladi.',
+        'Birinchi ulanishda ssh serverning «barmoq izini» `~/.ssh/known_hosts` da eslab qoladi. Odatda u tasdiq soʻraydi (yes/no); keyinchalik barmoq izi oʻzgarsa, ssh almashtirish ehtimoli haqida ogohlantiradi.',
+        '`ssh tugun buyruq` **bitta buyruqni** bajaradi va darhol qaytadi: `ssh server uptime`. Natija sizga keladi, uni konveyerga yuborish mumkin.',
+        '`scp` fayllarni ssh orqali nusxalaydi. Masofaviy yoʻl `tugun:yoʻl` shaklida yoziladi (yoʻl uy katalogidan boshlanadi): `scp fayl server:backup/` — u yoqqa, `scp server:notes.txt .` — bu yoqqa. Kataloglar uchun — `-r` bilan.',
+        'Parol oʻrniga **kalit** bilan kirish: `ssh-keygen` `~/.ssh` da kalitlar juftini yaratadi (yopiq id_ed25519 ni hech kimga bermaydilar, ochiq .pub ni berish mumkin), `ssh-copy-id server` esa ochiq kalitni serverga qoʻyadi. Keyin ssh parolsiz kiradi: qulay va xavfsizroq.',
+      ],
+      syntax: { synopsis: 'ssh [-p port] [foyd@]tugun [buyruq]   scp [-r] qayerdan qayerga   ssh-keygen   ssh-copy-id tugun', options: [['ssh server', 'serverga kirish', 'u yerda ishlash'], ['ssh server cmd', 'bitta buyruq', 'serverga tezkor savol'], ['scp f server:dir/', 'u yoqqa nusxalash', 'faylni joylash'], ['scp server:f .', 'bu yoqqa nusxalash', 'faylni olib kelish'], ['ssh-keygen; ssh-copy-id', 'kalit bilan kirish', 'parolsiz']] },
+      examples: [
+        { title: 'Serverda bitta buyruq', cmd: 'ssh server hostname', out: 'server', note: 'hostname serverda bajarildi.' },
+        { title: 'Faylni serverga', cmd: 'scp Documents/todo.txt server:backup/', out: 'todo.txt 100% 37 1.2KB/s 00:00', note: 'Nusxa serverdagi ~/backup ga tushdi.' },
+      ],
+      confuse: [
+        { a: ['ssh server', 'kirib, u yerda ishlash'], b: ['ssh server buyruq', 'bittasini bajarib, qaytish'], rule: 'Buyruq bor boʻlsa, seans ochilmaydi.' },
+        { a: ['scp f server:', 'serverdagi uydan boshlanadigan yoʻl'], b: ['scp f server', 'ikki nuqtasiz bu shunchaki «server» nomli mahalliy fayl!'], rule: 'Ikki nuqta masofaviy yoʻlni ajratib turadi.' },
+        { a: ['id_ed25519', 'yopiq kalit: faqat sizda'], b: ['id_ed25519.pub', 'ochiq kalit: serverlarga qoʻyiladi'], rule: '.pub siz faylni hech qachon joʻnatmang.' },
+      ],
+      errors: [{ msg: 'Permission denied (publickey,password)', why: 'Parol yoki foydalanuvchi notoʻgʻri.' }, { msg: 'Could not resolve hostname', why: 'Server nomida xato bor yoki DNS yozuvi yoʻq.' }, { msg: 'Connection refused', why: 'Bu tugunda ssh serveri ishga tushmagan yoki 22-port yopiq.' }],
+      quiz: [
+        { q: 'Qaysi faylni serverga bemalol nusxalash mumkin?', options: ['~/.ssh/id_ed25519', '~/.ssh/id_ed25519.pub', '~/.ssh/known_hosts', 'istalganini'], answer: 1, why: 'Ochiq kalit .pub; yopiq kalit — sir.' },
+        { q: 'report.txt faylini serverdan joriy katalogga qanday nusxalash mumkin?', options: ['scp report.txt server:', 'scp server:report.txt .', 'ssh server report.txt', 'cp server:report.txt .'], answer: 1, why: 'Avval qayerdan, keyin qayerga.' },
+      ],
+      tasks: [
+        term('s16-3-1', 'repeat', 'Oʻquv serverida (server) bitta uptime buyrugʻini bajaring.', { checks: [{ cmd: 'ssh\\s+(learner@)?server\\s+uptime' }, { out: 'load average' }], hints: ['ssh server uptime (parol — istalgan)'], solution: ['ssh server uptime'] }),
+        term('s16-3-2', 'do', 'Serverga kiring, uy katalogida nima borligini koʻring va qaytib chiqing.', { checks: [{ cmd: '^\\s*ssh\\s+(learner@)?server\\s*$' }, { out: 'backup\\s+notes\\.txt' }, { out: 'Connection to server closed' }], hints: ['ssh server; ls; exit'], solution: ['ssh server', 'ls', 'exit'] }),
+        term('s16-3-3', 'do', 'Documents/report.txt ni serverdagi backup katalogiga nusxalang.', { checks: [{ remote: '/home/learner/backup/report.txt', exists: true }], hints: ['scp Documents/report.txt server:backup/'], solution: ['scp Documents/report.txt server:backup/'] }),
+        term('s16-3-4', 'do', 'Serverdan notes.txt faylini (serverning uy katalogida turibdi) oʻzingizga server-notes.txt nomi bilan olib keling.', { checks: [{ file: '/home/learner/server-notes.txt', has: 'notes on the server' }], hints: ['scp server:notes.txt server-notes.txt'], solution: ['scp server:notes.txt server-notes.txt'] }),
+        term('s16-3-5', 'fix', 'Fayl serverga ketishi kerak, lekin buyruq mahalliy nusxa yaratdi. Tuzating.', { broken: 'scp Documents/todo.txt server', checks: [{ remote: '/home/learner/todo.txt', exists: true }], hints: ['Masofaviy yoʻl ikki nuqta bilan yoziladi: server:'], solution: ['scp Documents/todo.txt server:'] }),
+        pick('s16-3-6', 'predict', 'Buyruq nimani chiqaradi?', ['linux', 'server', 'Xatoni', 'learner'], 1, 'hostname serverda bajariladi.', 'ssh server hostname'),
+        term('s16-3-7', 'do', 'Kalit bilan kirishni sozlang: ed25519 kalitini yarating va uni serverga uzating.', { checks: [{ file: '/home/learner/.ssh/id_ed25519.pub', exists: true }, { remote: '/home/learner/.ssh/authorized_keys', has: 'ssh-ed25519' }], hints: ['ssh-keygen -t ed25519', 'ssh-copy-id server'], solution: ['ssh-keygen -t ed25519', 'ssh-copy-id server'] }),
+        term('s16-3-8', 'do', 'projects katalogini butunlay serverga (uy katalogiga) nusxalang va u yerda ekanligini bitta ssh buyrugʻi bilan tekshiring.', { checks: [{ remote: '/home/learner/projects/web/index.html', exists: true }, { cmd: 'ssh\\s+(learner@)?server\\s+ls' }], hints: ['scp -r projects server:', 'ssh server ls projects'], solution: ['scp -r projects server:', 'ssh server ls projects'] }),
+        term('s16-3-9', 'do', 'Serverga interaktiv kirmasdan, server jurnali /var/log/syslog dan sshd ga oid satrlarni toping.', { checks: [{ cmd: 'ssh\\s+(learner@)?server\\s+.*grep' }, { out: 'Accepted password for learner' }], hints: ["ssh server 'grep sshd /var/log/syslog'"], solution: ["ssh server 'grep sshd /var/log/syslog'"] }),
+        pick('s16-3-10', 'choose', 'Skript bilan serverga parol kiritmasdan tez-tez kirish kerak. Nima qilish kerak?', ['Parolni skriptga yozish', 'ssh-keygen va ssh-copy-id', 'Serverda parolni oʻchirish', 'telnet dan foydalanish'], 1, 'Kalitlar — standart usul.'),
+      ],
+    },
+  ],
+  scenario: {
+    title: 'Masofaviy serverga zaxira nusxa',
+    intro: 'Hujjatlaringiz faqat noutbukda saqlanmasligi kerak. Serverga kirishni sozlang va nusxani joylang.',
+    files: {},
+    steps: [
+      { goal: 'Oʻquv serveri server javob berayotganiga ishonch hosil qiling (3 ta paket).', checks: [{ out: '3 packets transmitted' }], hint: 'ping -c 3 server', solution: ['ping -c 3 server'] },
+      { goal: 'ssh kalitini yarating va parolsiz kirish uchun uni serverga uzating.', checks: [{ remote: '/home/learner/.ssh/authorized_keys', has: 'ssh-ed25519' }], hint: 'ssh-keygen -t ed25519; ssh-copy-id server', solution: ['ssh-keygen -t ed25519', 'ssh-copy-id server'] },
+      { goal: 'Documents katalogini serverdagi backup/ ga nusxalang.', checks: [{ remote: '/home/learner/backup/Documents/notes.txt', exists: true }], hint: 'scp -r Documents server:backup/', solution: ['scp -r Documents server:backup/'] },
+      { goal: 'Bitta ssh buyrugʻi bilan serverdagi backup/Documents tarkibini koʻrsating.', checks: [{ cmd: 'ssh\\s+(learner@)?server\\s+ls' }, { out: 'notes\\.txt\\s+report\\.txt\\s+todo\\.txt' }], hint: 'ssh server ls backup/Documents', solution: ['ssh server ls backup/Documents'] },
+    ],
+  },
+}
