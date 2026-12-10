@@ -23,8 +23,11 @@ export type Theme = 'dark' | 'light'
 export interface Account { id: string; email: string }
 
 /** Supabase error codes the UI explains; everything else is reported as a generic failure. */
-export type AuthFailure = 'invalid_credentials' | 'email_not_confirmed' | 'user_already_exists' | 'weak_password' | 'bad_code' | 'rate_limit' | 'network' | 'unknown'
-export class AuthProblem extends Error { constructor(public reason: AuthFailure) { super(reason) } }
+export type AuthFailure = 'invalid_credentials' | 'email_not_confirmed' | 'user_already_exists' | 'weak_password' | 'bad_code' | 'resend_wait' | 'rate_limit' | 'network' | 'unknown'
+export class AuthProblem extends Error {
+  /** For resend_wait: seconds until the server sends another e-mail to this address. */
+  constructor(public reason: AuthFailure, public wait = 0) { super(reason) }
+}
 function toProblem(e: unknown): AuthProblem {
   const code = (e as { code?: string })?.code ?? ''
   const status = (e as { status?: number })?.status
@@ -33,6 +36,10 @@ function toProblem(e: unknown): AuthProblem {
   if (code === 'user_already_exists' || code === 'email_exists') return new AuthProblem('user_already_exists')
   if (code === 'weak_password') return new AuthProblem('weak_password')
   if (code === 'otp_expired' || code === 'otp_disabled') return new AuthProblem('bad_code')
+  if (code === 'over_email_send_rate_limit') {
+    const secs = Number(/(\d+)\s*second/.exec((e as { message?: string })?.message ?? '')?.[1] ?? 0)
+    return new AuthProblem('resend_wait', secs)
+  }
   if (code.startsWith('over_') || status === 429) return new AuthProblem('rate_limit')
   if (e instanceof TypeError || status === 0) return new AuthProblem('network')
   return new AuthProblem('unknown')

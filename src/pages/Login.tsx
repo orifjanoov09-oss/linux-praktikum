@@ -1,13 +1,20 @@
-import { useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom'
 import { AuthProblem, useStore } from '../lib/store'
 import { authEnabled, githubEnabled } from '../lib/supabase'
+import { addSend, loadPending, savePending, validFor, validUntil, waitBeforeResend, type CodeKind, type PendingCode } from '../lib/pendingCode'
 import { finePointer, Icon, useToast } from '../ui/bits'
 import { useT } from '../i18n'
 
 type Mode = 'signIn' | 'signUp' | 'forgot' | 'code' | 'confirm'
 
-/** Account page: sign in, sign up and reset the password; both e-mails carry a code that works on any device. */
+const clock = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+const mmss = (ms: number) => { const s = Math.ceil(ms / 1000); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}` }
+
+/**
+ * Account page: sign in, sign up and reset the password. Both e-mails carry a code that works on any device
+ * for 15 minutes; a code already sent is offered again instead of sending a new one (which would cancel it).
+ */
 export default function Login() {
   const t = useT()
   const nav = useNavigate()
@@ -18,10 +25,29 @@ export default function Login() {
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
   const [info, setInfo] = useState('')
-  /** Address the last code was sent to: for a reset or for confirming a new account. */
+  /** Address the code was sent to: for a reset or for confirming a new account ('' = ask for it). */
   const [codeEmail, setCodeEmail] = useState('')
+  const [pending, setPendingState] = useState<PendingCode | null>(() => loadPending())
+  const [now, setNow] = useState(Date.now())
 
   const setMode = (m: Mode) => { setModeState(m); setErr(''); setInfo('') }
+  const setPending = (p: PendingCode | null) => { setPendingState(p); savePending(p) }
+  const remember = (email: string, kind: CodeKind) => setPending(addSend(pending, email, kind))
+  /** The code step for this address: reuses a code that still works, otherwise sends one. */
+  const toCode = (email: string, kind: CodeKind, sent: boolean) => {
+    setCodeEmail(email); setModeState(kind === 'reset' ? 'code' : 'confirm')
+    const p = validFor(pending, email, kind)
+    setInfo(sent ? t(kind === 'reset' ? 'auth.resetSent' : 'auth.confirmSent') : p ? t('auth.codeStillValid', { time: clock(Math.max(...p.sent)) }) : '')
+  }
+  const kindOf = (m: Mode): CodeKind => (m === 'confirm' ? 'signup' : 'reset')
+
+  // a ticking clock only while a resend countdown can be on screen
+  const codeStep = (mode === 'code' || mode === 'confirm') && !recovery
+  useEffect(() => {
+    if (!codeStep) return
+    const id = window.setInterval(() => setNow(Date.now()), 1000)
+    return () => window.clearInterval(id)
+  }, [codeStep])
 
   /** Runs an auth call with busy state and a translated error message. */
   const attempt = async (fn: () => Promise<void>, email = '') => {
@@ -30,7 +56,10 @@ export default function Login() {
       const reason = e instanceof AuthProblem ? e.reason : 'unknown'
       // an account that was never confirmed: offer the code step right away
       if (reason === 'email_not_confirmed' && email) { setCodeEmail(email); setModeState('confirm') }
-      setErr(t(`auth.err.${reason}`))
+      // the server refuses a new e-mail this soon: the last code still works, so ask for it
+      if (reason === 'resend_wait' && email) { setCodeEmail(email); setModeState(mode === 'signUp' || mode === 'confirm' ? 'confirm' : 'code') }
+      const wait = e instanceof AuthProblem && e.wait ? mmss(e.wait * 1000) : ''
+      setErr(t(`auth.err.${reason}`, { time: wait || '7:31' }))
     } finally { setBusy(false) }
   }
   const digits = (f: FormData) => String(f.get('code') ?? '').replace(/\D/g, '')
@@ -46,34 +75,42 @@ export default function Login() {
       nav('/')
     })
     if (mode === 'forgot') return attempt(async () => {
+      // a code sent less than 15 minutes ago still works: ask for it instead of cancelling it with a new one
+      if (validFor(pending, email, 'reset')) return toCode(email, 'reset', false)
       await sendReset(email)
-      setCodeEmail(email); setModeState('code'); setInfo(t('auth.resetSent'))
-    })
+      remember(email, 'reset')
+      toCode(email, 'reset', true)
+    }, email)
+    const target = codeEmail || email
     if (mode === 'code') return attempt(async () => {
-      await resetWithCode(codeEmail, digits(f), password)
+      await resetWithCode(target, digits(f), password)
+      setPending(null)
       toast(t('auth.passwordSaved'))
       nav('/')
     })
     if (mode === 'confirm') return attempt(async () => {
-      await confirmSignUp(codeEmail, digits(f))
+      await confirmSignUp(target, digits(f))
+      setPending(null)
       toast(t('auth.created'))
       nav('/')
     })
     if (mode === 'signUp') return attempt(async () => {
-      if (await signUp(email, password)) { setCodeEmail(email); setModeState('confirm'); setInfo(t('auth.confirmSent')); return }
+      if (await signUp(email, password)) { remember(email, 'signup'); toCode(email, 'signup', true); return }
       toast(t('auth.created'))
       nav('/')
-    })
+    }, email)
     return attempt(async () => { await signIn(email, password); toast(t('auth.welcome')); nav('/') }, email)
   }
 
   // a signed-in visitor has nothing to do here, unless they are setting a new password
   if (user && !recovery && !busy) return <Navigate to="/profile" replace />
 
-  const code = (mode === 'code' || mode === 'confirm') && !recovery
+  const code = codeStep
   const confirm = mode === 'confirm' && !recovery
+  const live = code && codeEmail ? validFor(pending, codeEmail, kindOf(mode), now) : null
+  const resendIn = live ? waitBeforeResend(live, now) : 0
   const title = recovery ? t('auth.newPasswordTitle') : confirm ? t('auth.confirmTitle') : code ? t('auth.codeTitle') : mode === 'signUp' ? t('auth.signUp') : mode === 'forgot' ? t('auth.resetTitle') : t('auth.title')
-  const lead = recovery ? '' : code ? t('auth.codeLead', { email: codeEmail }) : mode === 'forgot' ? t('auth.resetLead') : t('auth.lead')
+  const lead = recovery ? '' : code ? (live ? t('auth.codeLeadUntil', { email: codeEmail, time: clock(validUntil(live)) }) : codeEmail ? t('auth.codeLead', { email: codeEmail }) : t('auth.codeLeadAsk')) : mode === 'forgot' ? t('auth.resetLead') : t('auth.lead')
   const submitLabel = confirm ? t('auth.confirm') : recovery || code ? t('auth.savePassword') : mode === 'signUp' ? t('auth.signUp') : mode === 'forgot' ? t('auth.sendReset') : t('auth.signIn')
   const newPassword = recovery || mode === 'code' || mode === 'signUp'
 
@@ -88,15 +125,15 @@ export default function Login() {
             <>
               {lead && <p className="muted">{lead}</p>}
               <form onSubmit={submit} aria-busy={busy}>
+                {!recovery && (!code || !codeEmail) && (
+                  <label>{t('auth.email')}
+                    <input name="email" type="email" autoComplete="email" required autoFocus={finePointer()} autoCapitalize="off" spellCheck={false} />
+                  </label>
+                )}
                 {code && (
                   <label>{t('auth.code')}
                     <input name="code" className="otp" required inputMode="numeric" autoComplete="one-time-code"
-                      pattern="[0-9]{6,10}" maxLength={10} autoFocus={finePointer()} spellCheck={false} />
-                  </label>
-                )}
-                {!recovery && !code && (
-                  <label>{t('auth.email')}
-                    <input name="email" type="email" autoComplete="email" required autoFocus={finePointer()} autoCapitalize="off" spellCheck={false} />
+                      pattern="[0-9]{6,10}" maxLength={10} autoFocus={finePointer() && Boolean(codeEmail)} spellCheck={false} />
                   </label>
                 )}
                 {(mode !== 'forgot' && !confirm) || recovery
@@ -118,16 +155,25 @@ export default function Login() {
 
               {!recovery && (
                 <div className="auth-links">
-                  {mode === 'signIn' && <button type="button" className="linkbtn" onClick={() => setMode('forgot')}>{t('auth.forgot')}</button>}
+                  {mode === 'signIn' && <button type="button" className="linkbtn" onClick={() => {
+                    setMode('forgot')
+                    const p = pending?.kind === 'reset' ? validFor(pending, pending.email, 'reset') : null
+                    if (p) toCode(p.email, 'reset', false)
+                  }}>{t('auth.forgot')}</button>}
                   {mode === 'signIn' && <button type="button" className="linkbtn" onClick={() => setMode('signUp')}>{t('auth.toSignUp')}</button>}
                   {mode === 'signUp' && <button type="button" className="linkbtn" onClick={() => setMode('signIn')}>{t('auth.toSignIn')}</button>}
                   {mode === 'forgot' && <button type="button" className="linkbtn" onClick={() => setMode('signIn')}>{t('auth.back')}</button>}
-                  {code && <button type="button" className="linkbtn" disabled={busy}
-                    onClick={() => void attempt(async () => {
-                      if (confirm) await resendSignUp(codeEmail); else await sendReset(codeEmail)
-                      setInfo(t('auth.codeResent'))
-                    })}>{t('auth.resend')}</button>}
-                  {code && <button type="button" className="linkbtn" onClick={() => setMode(confirm ? 'signUp' : 'forgot')}>{t('auth.otherEmail')}</button>}
+                  {mode === 'forgot' && <button type="button" className="linkbtn"
+                    onClick={() => { setMode('code'); setCodeEmail(pending?.kind === 'reset' ? pending.email : '') }}>{t('auth.haveCode')}</button>}
+                  {code && codeEmail && (resendIn > 0
+                    ? <span className="muted small" role="timer">{t('auth.resendIn', { time: mmss(resendIn) })}</span>
+                    : <button type="button" className="linkbtn" disabled={busy}
+                      onClick={() => void attempt(async () => {
+                        if (confirm) await resendSignUp(codeEmail); else await sendReset(codeEmail)
+                        remember(codeEmail, kindOf(mode))
+                        setInfo(t('auth.codeResent'))
+                      }, codeEmail)}>{t('auth.resend')}</button>)}
+                  {code && <button type="button" className="linkbtn" onClick={() => { setMode(confirm ? 'signUp' : 'forgot'); setCodeEmail('') }}>{codeEmail ? t('auth.otherEmail') : t('auth.back')}</button>}
                 </div>
               )}
 
