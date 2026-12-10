@@ -11,7 +11,9 @@ export const githubEnabled = authEnabled && import.meta.env.VITE_AUTH_GITHUB ===
 export const auth: InstanceType<typeof AuthClient> | null = authEnabled
   ? new AuthClient({
       url: `${URL}/auth/v1`,
-      headers: { apikey: KEY!, authorization: `Bearer ${KEY}` },
+      // apikey only: auth-js adds its own "Authorization: Bearer <user token>" to account calls such as
+      // a password change, and a second lower-case authorization header would be merged into it (401)
+      headers: { apikey: KEY! },
       storageKey: 'lp.auth',
       flowType: 'pkce',
       autoRefreshToken: true,
