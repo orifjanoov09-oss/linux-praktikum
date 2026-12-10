@@ -61,8 +61,8 @@ interface Ctx {
   signInWithGithub(): Promise<void>
   /** E-mails a one-time code for a password reset. */
   sendReset(email: string): Promise<void>
-  /** Checks the code from the e-mail and sets the new password: works on any device, no link to open. */
-  resetWithCode(email: string, code: string, password: string): Promise<void>
+  /** Checks the code from the e-mail (any device, no link to open); then the page asks for the new password. */
+  verifyResetCode(email: string, code: string): Promise<void>
   updatePassword(password: string): Promise<void>
   signOut(): Promise<void>
   progress: Progress
@@ -167,12 +167,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       const { error } = await auth!.resetPasswordForEmail(email, { redirectTo: redirectUrl() }).catch((e: unknown) => ({ error: e }))
       if (error) throw toProblem(error)
     },
-    async resetWithCode(email, code, password) {
+    async verifyResetCode(email, code) {
       const { error } = await auth!.verifyOtp({ email, token: code, type: 'recovery' }).catch((e: unknown) => ({ error: e }))
       if (error) throw toProblem(error)
-      // the code signed the user in; if the password is then refused, stay on the new-password form
-      const saved = await auth!.updateUser({ password }).catch((e: unknown) => ({ error: e }))
-      if (saved.error && !samePassword(saved.error)) { setRecovery(true); throw toProblem(saved.error) }
+      // the code signed the user in for this one purpose: the page now shows the new-password form
+      setRecovery(true)
     },
     async updatePassword(password) {
       const { error } = await auth!.updateUser({ password }).catch((e: unknown) => ({ error: e }))

@@ -321,6 +321,7 @@ a.trow:hover { border-color: var(--line2); }
 .login label { display: grid; gap: 6px; font-weight: 500; font-size: 14px; }
 .login input { height: 42px; padding: 0 12px; border-radius: var(--r-sm); border: 1px solid var(--line2); background: var(--bg); outline: none; }
 .login input:focus { border-color: var(--acc); box-shadow: 0 0 0 3px var(--acc-soft); }
+.login input.invalid, .login input.invalid:focus { border-color: var(--bad); box-shadow: 0 0 0 3px color-mix(in srgb, var(--bad) 22%, transparent); }
 .form-err { color: var(--bad); font-weight: 500; }
 .form-info { color: var(--ok); font-weight: 500; }
 .otp { font-family: var(--fm); font-size: 22px; letter-spacing: .35em; text-align: center; }

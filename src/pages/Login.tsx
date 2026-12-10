@@ -20,7 +20,7 @@ export default function Login() {
   const nav = useNavigate()
   const toast = useToast()
   const [params] = useSearchParams()
-  const { user, recovery, signIn, signUp, confirmSignUp, resendSignUp, signInWithGithub, sendReset, resetWithCode, updatePassword } = useStore()
+  const { user, recovery, signIn, signUp, confirmSignUp, resendSignUp, signInWithGithub, sendReset, verifyResetCode, updatePassword } = useStore()
   const [mode, setModeState] = useState<Mode>(params.get('mode') === 'signup' ? 'signUp' : 'signIn')
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
@@ -29,6 +29,10 @@ export default function Login() {
   const [codeEmail, setCodeEmail] = useState('')
   const [pending, setPendingState] = useState<PendingCode | null>(() => loadPending())
   const [now, setNow] = useState(Date.now())
+  /** New password and its repetition: saving is allowed only when both are equal. */
+  const [pw, setPw] = useState('')
+  const [pw2, setPw2] = useState('')
+  const mismatch = pw2.length > 0 && pw2 !== pw
 
   const setMode = (m: Mode) => { setModeState(m); setErr(''); setInfo('') }
   const setPending = (p: PendingCode | null) => { setPendingState(p); savePending(p) }
@@ -70,7 +74,8 @@ export default function Login() {
     const email = String(f.get('email') ?? '').trim()
     const password = String(f.get('password') ?? '')
     if (recovery) return attempt(async () => {
-      await updatePassword(password)
+      if (pw !== pw2) return
+      await updatePassword(pw)
       toast(t('auth.passwordSaved'))
       nav('/')
     })
@@ -83,10 +88,8 @@ export default function Login() {
     }, email)
     const target = codeEmail || email
     if (mode === 'code') return attempt(async () => {
-      await resetWithCode(target, digits(f), password)
-      setPending(null)
-      toast(t('auth.passwordSaved'))
-      nav('/')
+      await verifyResetCode(target, digits(f))
+      setPending(null); setPw(''); setPw2('')
     })
     if (mode === 'confirm') return attempt(async () => {
       await confirmSignUp(target, digits(f))
@@ -111,8 +114,8 @@ export default function Login() {
   const resendIn = live ? waitBeforeResend(live, now) : 0
   const title = recovery ? t('auth.newPasswordTitle') : confirm ? t('auth.confirmTitle') : code ? t('auth.codeTitle') : mode === 'signUp' ? t('auth.signUp') : mode === 'forgot' ? t('auth.resetTitle') : t('auth.title')
   const lead = recovery ? '' : code ? (live ? t('auth.codeLeadUntil', { email: codeEmail, time: clock(validUntil(live)) }) : codeEmail ? t('auth.codeLead', { email: codeEmail }) : t('auth.codeLeadAsk')) : mode === 'forgot' ? t('auth.resetLead') : t('auth.lead')
-  const submitLabel = confirm ? t('auth.confirm') : recovery || code ? t('auth.savePassword') : mode === 'signUp' ? t('auth.signUp') : mode === 'forgot' ? t('auth.sendReset') : t('auth.signIn')
-  const newPassword = recovery || mode === 'code' || mode === 'signUp'
+  const submitLabel = confirm || code ? t('auth.confirm') : recovery ? t('auth.savePassword') : mode === 'signUp' ? t('auth.signUp') : mode === 'forgot' ? t('auth.sendReset') : t('auth.signIn')
+  const newPassword = recovery || mode === 'signUp'
 
   return (
     <div className="login">
@@ -136,19 +139,34 @@ export default function Login() {
                       pattern="[0-9]{6,10}" maxLength={10} autoFocus={finePointer() && Boolean(codeEmail)} spellCheck={false} />
                   </label>
                 )}
-                {(mode !== 'forgot' && !confirm) || recovery
+                {recovery && (
+                  <>
+                    <label>{t('auth.newPassword')}
+                      <input name="password" type="password" required autoComplete="new-password" minLength={8}
+                        value={pw} onChange={e => setPw(e.target.value)} autoFocus={finePointer()} aria-describedby="pw-rule" />
+                      <span id="pw-rule" className="muted small">{t('auth.passwordRule')}</span>
+                    </label>
+                    <label>{t('auth.repeatPassword')}
+                      <input name="password2" type="password" required autoComplete="new-password" minLength={8}
+                        className={mismatch ? 'invalid' : undefined} aria-invalid={mismatch}
+                        aria-describedby={mismatch ? 'pw-mismatch' : undefined}
+                        value={pw2} onChange={e => setPw2(e.target.value)} />
+                      {mismatch && <span id="pw-mismatch" className="form-err small">{t('auth.passwordMismatch')}</span>}
+                    </label>
+                  </>
+                )}
+                {!recovery && !code && mode !== 'forgot'
                   ? (
-                    <label>{recovery || code ? t('auth.newPassword') : t('auth.password')}
+                    <label>{t('auth.password')}
                       <input name="password" type="password" required
                         autoComplete={newPassword ? 'new-password' : 'current-password'}
                         minLength={newPassword ? 8 : undefined}
-                        autoFocus={recovery && finePointer()}
                         aria-describedby={newPassword ? 'pw-rule' : undefined} />
                       {newPassword && <span id="pw-rule" className="muted small">{t('auth.passwordRule')}</span>}
                     </label>
                   )
                   : null}
-                <button className="btn primary" disabled={busy}>{busy ? t('auth.busy') : submitLabel}</button>
+                <button className="btn primary" disabled={busy || (recovery && (pw.length < 8 || pw !== pw2))}>{busy ? t('auth.busy') : submitLabel}</button>
                 {err && <p className="form-err" role="alert">{err}</p>}
                 {info && <p className="form-info" role="status">{info}</p>}
               </form>
