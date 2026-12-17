@@ -723,6 +723,10 @@ class AwkRuntime {
     // JS has no concatenation by whitespace: insert +"" between adjacent operands
     e = e.replace(/(__s\d+__|"[^"]*"|\))\s+(?=__f|__v|__a|"|\()/g, '$1 + ')
     e = e.replace(/\b(\d+(?:\.\d+)?|__f\([^)]*\)|__v\("\w+"\)|__a\("\w+",[^)]*\))\s+(?=__f\(|__v\(|__a\(|")/g, '$1 + ')
+    // the expression runs as JavaScript: nothing but our own helpers may be reachable from it
+    const code = e.replace(/"(?:[^"\\]|\\.)*"/g, '""')
+    if (/[\\`'\[\]{}]|\.(?!\d)/.test(code) || (code.match(/[A-Za-z_$][\w$]*/g) ?? []).some(w => !Object.hasOwn(env, w)))
+      throw new Error(`could not evaluate expression '${expr.trim()}'`)
     try {
       // eslint-disable-next-line no-new-func
       const fn = new Function(...Object.keys(env), `"use strict"; return (${e})`)

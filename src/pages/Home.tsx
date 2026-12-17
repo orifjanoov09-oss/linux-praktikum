@@ -4,6 +4,7 @@ import { allTasks, allTopics, readyChapters, taskIndex, chapterTaskIds } from '.
 import { isChoice } from '../content/types'
 import { useStats, useStore } from '../lib/store'
 import { dueTopics, INTERVALS, isDone, today } from '../lib/review'
+import { dailyTask, streak } from '../lib/daily'
 import { Icon, Ring } from '../ui/bits'
 import { md } from '../ui/Md'
 import { useT } from '../i18n'
@@ -22,6 +23,8 @@ export default function Home() {
     const ds = Object.values(progress.rev).filter(e => !isDone(e) && e.d > today()).map(e => e.d)
     return ds.length ? { n: ds.filter(d => d === Math.min(...ds)).length, in: Math.min(...ds) - today() } : null
   }, [progress.rev])
+  const day = today()
+  const daily = useMemo(() => dailyTask(readyChapters(), solved, day), [solved, day])
   return (
     <div className="page narrow">
       <header className="hero">
@@ -39,6 +42,21 @@ export default function Home() {
           <Link className="btn primary" to={started ? `/topic/${where.topic.id}?mode=practice&task=${next.id}` : `/topic/${where.topic.id}`}>{started ? t('home.continue') : t('home.openFirst')}<Icon name="arrow" size={16} /></Link>
         </section>
       )}
+
+      {daily && (
+        <section className="next card">
+          <div style={{ minWidth: 0 }}>
+            <p className="muted small">{t('daily.title')} · {t('daily.streak', { n: streak(progress.days, day) })}</p>
+            <h2>{progress.days.includes(day) ? t('daily.done') : md(daily.task.goal)}</h2>
+          </div>
+          {!progress.days.includes(day) && <Link className="btn primary" to={`/topic/${daily.topic.id}?mode=practice&task=${daily.task.id}&daily=${day}`}>{t('daily.go')}<Icon name="arrow" size={16} /></Link>}
+        </section>
+      )}
+
+      <Link to="/quests" className="card next">
+        <b><Icon name="flag" size={16} /> {t('quest.home')}</b>
+        <Icon name="arrow" size={16} />
+      </Link>
 
       {due.length > 0
         ? (

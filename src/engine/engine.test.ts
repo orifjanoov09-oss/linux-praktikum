@@ -224,3 +224,22 @@ describe('terminal I/O as a class', () => {
     expect(r.chunks.map(c => c.s).join('')).toContain('root')
   })
 })
+
+describe('ls and a trailing slash', () => {
+  it('lists what a link points to; without the slash shows the link', async () => {
+    const { run } = await sh()
+    expect(await run('ls -l /bin')).toContain('/bin -> usr/bin')
+    expect(await run('ls -l /bin/')).not.toContain('->  usr/bin\n')
+    expect(await run('ls -l /bin/')).toContain('total')
+    expect(await run('ls -ld /etc/hostname/')).toContain('Not a directory')
+  })
+})
+
+describe('awk cannot reach the page', () => {
+  it('refuses JavaScript and still calculates', async () => {
+    const { run } = await sh()
+    for (const bad of ['eval("1+1")', 'fetch("/x")', 'alert(1)', '"a".constructor', 'Function("return 1")()'])
+      expect(await run(`echo 1 | awk '{print ${bad}}'`), bad).toContain('could not evaluate')
+    expect(await run("echo '2 3' | awk '{print $1 * $2 + 1.5, toupper(\"ok.x\")}'")).toBe('7.5 OK.X\n')
+  })
+})

@@ -1,3 +1,4 @@
+import { mainCommand } from './daily'
 // Spaced repetition: a topic solved to 70% comes back after 1, 3, 7 and 21 days.
 import type { Task, Topic } from '../content/types'
 import { isChoice } from '../content/types'
@@ -54,12 +55,14 @@ const hash = (s: string) => { let h = 2166136261; for (let i = 0; i < s.length; 
 const rotate = <T,>(xs: T[], seed: number) => (xs.length ? [...xs.slice(seed % xs.length), ...xs.slice(0, seed % xs.length)] : xs)
 
 /** Three review tasks: one question and two practical ones ("do" and "fix" first). They vary by day. */
-export function reviewTasks(topic: Topic, day = today()): Task[] {
+export function reviewTasks(topic: Topic, day = today(), weak: Record<string, { n: number }> = {}): Task[] {
   const seed = hash(topic.id + ':' + day)
   const choice = rotate(topic.tasks.filter(isChoice), seed)
   const strong = rotate(topic.tasks.filter(t => !isChoice(t) && (t.stage === 'do' || t.stage === 'fix')), seed)
   const other = rotate(topic.tasks.filter(t => !isChoice(t) && t.stage !== 'do' && t.stage !== 'fix'), seed)
-  const term = [...strong, ...other].slice(0, 2)
+  // tasks that practise a command the learner stumbles on come first (the sort keeps the daily order)
+  const weight = (t: Task) => (isChoice(t) ? 0 : weak[mainCommand(t.solution[0])]?.n ?? 0)
+  const term = [...strong, ...other].sort((a, b) => weight(b) - weight(a)).slice(0, 2)
   const picked = [...choice.slice(0, 1), ...term]
   // topics with little practice are topped up with questions
   for (const t of choice.slice(1)) if (picked.length < 3) picked.push(t)

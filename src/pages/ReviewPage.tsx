@@ -1,16 +1,18 @@
 import { useCallback, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { allTopics, findTopic, sandbox } from '../content'
+import { allTopics, findTopic, sandbox, taskIndex } from '../content'
 import { isChoice, type Chapter, type Topic } from '../content/types'
 import { useStore } from '../lib/store'
 import { useSession } from '../lib/useSession'
+import { mainCommand } from '../lib/daily'
 import { dueTopics, INTERVALS, isDone, nextLabel, reviewTasks, today } from '../lib/review'
 import type { CheckResult } from '../lib/session'
 import type { TerminalHandle } from '../ui/Terminal'
 import { TermFrame } from '../ui/TermFrame'
 import { Icon, useMedia } from '../ui/bits'
+import { Report } from '../ui/Report'
 import { useT } from '../i18n'
-import { ChoiceCard, NARROW, STAGE, TaskTerm, TermCard, useSplit } from './TopicPage'
+import { ChoiceCard, NARROW, STAGE, TaskTerm, TermCard, TheoryDrawer, useSplit } from './TopicPage'
 
 export default function ReviewPage() {
   const { progress, gradeReview } = useStore()
@@ -37,6 +39,12 @@ function ReviewHome({ log }: { log: { id: string; ok: boolean }[] }) {
   const day = today()
   const rows = useMemo(() => allTopics().filter(x => progress.rev[x.id]).map(x => ({ topic: x, e: progress.rev[x.id], ch: findTopic(x.id)!.chapter })).sort((a, b) => Number(isDone(a.e)) - Number(isDone(b.e)) || a.e.d - b.e.d), [progress.rev])
   const due = rows.filter(r => !isDone(r.e) && r.e.d <= day).length
+  // the chip must lead to a task whose solving lowers this very counter
+  const practises = (id: string, cmd: string) => { const at = taskIndex().get(id); const task = at?.topic.tasks[at.index]; return !!task && !isChoice(task) && mainCommand(task.solution[0]) === cmd }
+  const weak = Object.entries(progress.weak).filter(([, w]) => w.n > 0).sort((a, b) => b[1].n - a[1].n).flatMap(([cmd, w]) => {
+    const id = practises(w.t, cmd) ? w.t : [...taskIndex().keys()].find(k => practises(k, cmd))
+    return id ? [{ cmd, n: w.n, id }] : []
+  }).slice(0, 6)
   return (
     <div className="page narrow">
       <header className="page-h">
@@ -51,6 +59,13 @@ function ReviewHome({ log }: { log: { id: string; ok: boolean }[] }) {
         </section>
       )}
       {due > 0 && log.length > 0 && <div><button className="btn primary" onClick={() => window.location.reload()}>{t('review.remaining', { n: due })}<Icon name="arrow" size={16} /></button></div>}
+      {weak.length > 0 && (
+        <section>
+          <h2 className="h-sec">{t('weak.title')}</h2>
+          <p className="muted small">{t('weak.lead')}</p>
+          <div className="weak">{weak.map(w => <Link key={w.cmd} className="btn sm" to={`/topic/${taskIndex().get(w.id)!.topic.id}?mode=practice&task=${w.id}`}><code>{w.cmd}</code> × {w.n}</Link>)}</div>
+        </section>
+      )}
       <section>
         <h2 className="h-sec">{t('review.schedule')}</h2>
         {rows.length === 0
@@ -76,12 +91,16 @@ function ReviewHome({ log }: { log: { id: string; ok: boolean }[] }) {
 function ReviewTopic({ topic, chapter, n, total, step, onGrade }: { topic: Topic; chapter: Chapter; n: number; total: number; step: number; onGrade(ok: boolean): void }) {
   const t = useT()
   const day = today()
-  const tasks = useMemo(() => reviewTasks(topic, day), [topic, day])
+  const { progress } = useStore()
+  // frozen for the session: a mistake made now must not swap the tasks on screen
+  const [tasks] = useState(() => reviewTasks(topic, day, progress.weak))
   const [idx, setIdx] = useState(0)
   const [done, setDone] = useState<Set<string>>(new Set())
   const [view, setView] = useState<'text' | 'term'>('text')
   const split = useSplit()
   const narrow = useMedia(NARROW)
+  const [drawer, setDrawer] = useState(false)
+  const closeDrawer = useCallback(() => setDrawer(false), [])
   const allDone = tasks.every(t => done.has(t.id))
   const task = tasks[Math.min(idx, tasks.length - 1)]
   const markDone = useCallback((id: string) => setDone(d => (d.has(id) ? d : new Set(d).add(id))), [])
@@ -117,7 +136,7 @@ function ReviewTopic({ topic, chapter, n, total, step, onGrade }: { topic: Topic
               <span className="kicker">{t('review.kickerTopic', { ch: chapter.id, a: Math.min(step + 1, INTERVALS.length), b: INTERVALS.length })}</span>
               <h1>{topic.title}</h1>
             </div>
-            <div className="actions" style={{ justifyContent: 'space-between' }}>
+            <div className="actions">
               <nav className="steps-nav" aria-label={t('review.tasksNav')}>
                 {tasks.map((x, k) => (
                   <button key={x.id} className={'sn' + (k === idx ? ' on' : '') + (done.has(x.id) ? ' ok' : '')} onClick={() => setIdx(k)} aria-label={`${k + 1}. ${t(STAGE[x.stage])}`} aria-current={k === idx ? 'step' : undefined}>
@@ -126,7 +145,9 @@ function ReviewTopic({ topic, chapter, n, total, step, onGrade }: { topic: Topic
                 ))}
                 {allDone && <button className={'sn' + (finished ? ' on' : '')} onClick={() => setIdx(tasks.length)} title={t('review.result')} aria-label={t('review.result')}><Icon name="flag" size={14} /></button>}
               </nav>
-              <Link className="btn sm" to={`/topic/${topic.id}`}><Icon name="doc" size={15} />{t('review.reread')}</Link>
+              <span className="sp" />
+              <button className="btn sm" onClick={() => setDrawer(true)}><Icon name="doc" size={15} />{t('review.reread')}</button>
+              {!finished && <Report key={task.id} taskId={task.id} commands={() => handle.session?.cmds.slice(-10).join('\n') ?? ''} />}
             </div>
             {finished
               ? (
@@ -140,18 +161,19 @@ function ReviewTopic({ topic, chapter, n, total, step, onGrade }: { topic: Topic
               )
               : isChoice(task)
                 ? <ChoiceCard key={task.id} task={task} solved={done.has(task.id)} onDone={() => markDone(task.id)} onNext={next} xp={false} />
-                : <TermCard key={task.id} task={task} solved={done.has(task.id)} results={res.id === task.id ? res.r : []} xp={false} onNext={next} focus={() => tref.current?.focus()} onReset={reset} />}
+                : <TermCard key={task.id} task={task} solved={done.has(task.id)} results={res.id === task.id ? res.r : []} xp={false} onReset={reset} onNext={next} focus={() => tref.current?.focus()} />}
             {!finished && <p className="muted small rv-skip">{t('review.forgot')} <button className="linkbtn" onClick={() => onGrade(false)}>{t('review.postpone')}</button> {t('review.andReread')}</p>}
           </div>
           {split.gutter}
           <div className="pane termpane">
             {finished && <div className="rv-empty muted"><Icon name="repeat" size={28} /><p>{t('review.rate')}</p></div>}
             {!finished && (term
-              ? <TaskTerm key={task.id} task={term} handle={handle} tref={tref} onResults={setRes} onDone={onTermDone} />
-              : <TermFrame key={task.id} ref={tref} handle={handle} tag={t('topic.polygonTag')} note={t('topic.choiceNote')} onReset={reset} />)}
+              ? <TaskTerm key={task.id} task={term} handle={handle} tref={tref} onResults={setRes} onDone={onTermDone} onEnter={done.has(task.id) ? next : undefined} onNext={done.has(task.id) ? next : undefined} />
+              : <TermFrame key={task.id} ref={tref} handle={handle} tag={t('topic.polygonTag')} note={t('topic.choiceNote')} onReset={reset} onNext={done.has(task.id) ? next : undefined} />)}
           </div>
         </div>
       </div>
+      {drawer && <TheoryDrawer topic={topic} chapter={chapter} index={chapter.topics.findIndex(x => x.id === topic.id)} onClose={closeDrawer} />}
     </>
   )
 }

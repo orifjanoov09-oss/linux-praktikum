@@ -1,10 +1,11 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { allTasks, allTopics, readyChapters, scenarioId } from '../content'
-import { enroll, grade, mergeRev, type Rev } from './review'
+import { questIds } from '../content/quests'
+import { enroll, grade, mergeRev, today } from './review'
 import type { Session } from '@supabase/auth-js'
-import { auth, HttpError, mergeProgress, redirectUrl } from './supabase'
+import { auth, clearProgress, HttpError, mergeProgress, redirectUrl } from './supabase'
+import { bumpWeak, emptyProgress, mergeDays, mergeProgressData, save, switchOwner, type Box, type Progress, type Store } from './progressBox'
 
-const PROGRESS_KEY = 'lp.progress'
 const THEME_KEY = 'lp.theme'
 
 const safe = {
@@ -12,9 +13,13 @@ const safe = {
   set: (k: string, v: string) => { try { localStorage.setItem(k, v) } catch { /* private mode */ } },
 }
 
-export interface Progress { solved: string[]; exams: string[]; rev: Rev }
-const emptyProgress = (): Progress => ({ solved: [], exams: [], rev: {} })
-const union = (a: string[], b: string[]) => [...new Set([...a, ...b])]
+export type { Progress }
+/** With storage blocked even reading the `localStorage` global throws, so it is only touched inside calls. */
+const storage: Store = {
+  getItem: k => localStorage.getItem(k),
+  setItem: (k, v) => localStorage.setItem(k, v),
+  removeItem: k => localStorage.removeItem(k),
+}
 /** Supabase refuses a "new" password equal to the current one; for the user the goal is reached anyway. */
 const samePassword = (e: unknown) => (e as { code?: string })?.code === 'same_password'
 
@@ -70,7 +75,12 @@ interface Ctx {
   markExam(id: string): void
   /** Outcome of a review: remembered or not. */
   gradeReview(topicId: string, ok: boolean): void
-  resetProgress(): void
+  /** Erases the progress here and, for an account, on the server. */
+  resetProgress(): Promise<void>
+  /** A command failed in a task, or the task that used it was solved. */
+  noteCommand(cmd: string, taskId: string, ok: boolean): void
+  /** Today's daily task is done: the day counts towards the streak. */
+  markDay(): void
   sync: SyncState
   theme: Theme
   setTheme(t: Theme): void
@@ -82,21 +92,32 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<Session | null>(null)
   const [authReady, setAuthReady] = useState(!auth)
   const [recovery, setRecovery] = useState(false)
-  const [progress, setProgress] = useState<Progress>(() => {
-    try { return { ...emptyProgress(), ...JSON.parse(safe.get(PROGRESS_KEY) ?? '{}') } } catch { return emptyProgress() }
-  })
+  // owner and progress change together, so one account's data can never be saved under another's key
+  const [box, setBox] = useState<Box>(() => switchOwner(storage, null))
+  const progress = box.progress
+  const setProgress = useCallback((fn: (p: Progress) => Progress) => setBox(b => ({ ...b, progress: fn(b.progress) })), [])
   const [sync, setSync] = useState<SyncState>('local')
   const [theme, setThemeState] = useState<Theme>(() => (safe.get(THEME_KEY) as Theme) || (window.matchMedia?.('(prefers-color-scheme: light)').matches ? 'light' : 'dark'))
   const timer = useRef<number>(0)
   const latest = useRef(progress)
   latest.current = progress
+  const owner = useRef(box.owner)
+  owner.current = box.owner
 
   useEffect(() => { document.documentElement.dataset.theme = theme; safe.set(THEME_KEY, theme) }, [theme])
-  useEffect(() => { safe.set(PROGRESS_KEY, JSON.stringify(progress)) }, [progress])
+  useEffect(() => { save(storage, box) }, [box])
 
   useEffect(() => {
     if (!auth) return
     const { data } = auth.onAuthStateChange((event, s) => {
+      const id = s?.user.id ?? null
+      if (id !== owner.current) {
+        window.clearTimeout(timer.current)
+        const next = switchOwner(storage, id)
+        owner.current = id
+        latest.current = next.progress
+        setBox(next)
+      }
       setSession(s)
       setAuthReady(true)
       if (event === 'PASSWORD_RECOVERY') setRecovery(true)
@@ -108,11 +129,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const push = useCallback(async () => {
     if (!auth) return
     const { data } = await auth.getSession()
-    if (!data.session) return
+    const id = data.session?.user.id
+    if (!data.session || id !== owner.current) return
     setSync('syncing')
     try {
       const server = await mergeProgress(data.session, latest.current)
-      setProgress(p => ({ solved: union(p.solved, server.solved), exams: union(p.exams, server.exams), rev: mergeRev(p.rev, server.rev) }))
+      if (id !== owner.current) return // the account changed while we waited
+      setProgress(p => mergeProgressData(p, server))
       setSync('ok')
     } catch (e) {
       setSync('offline')
@@ -199,7 +222,31 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       latest.current = { ...latest.current, rev }
       schedule()
     },
-    resetProgress() { setProgress(emptyProgress()); latest.current = emptyProgress() },
+    async resetProgress() {
+      window.clearTimeout(timer.current)
+      // the server merges, never removes, so the row has to be emptied explicitly
+      const current = (await auth?.getSession())?.data.session
+      if (current) {
+        try { await clearProgress(current) } catch { setSync('offline'); return }
+      }
+      latest.current = emptyProgress()
+      setProgress(emptyProgress)
+    },
+    noteCommand(cmd, taskId, ok) {
+      const weak = bumpWeak(latest.current.weak, cmd, taskId, ok)
+      if (weak === latest.current.weak) return
+      latest.current = { ...latest.current, weak }
+      setProgress(p => ({ ...p, weak }))
+      schedule()
+    },
+    markDay() {
+      const day = today()
+      if (latest.current.days.includes(day)) return
+      const days = mergeDays(latest.current.days, [day])
+      latest.current = { ...latest.current, days }
+      setProgress(p => ({ ...p, days: mergeDays(p.days, [day]) }))
+      schedule()
+    },
     sync,
     theme,
     setTheme: setThemeState,
@@ -215,7 +262,7 @@ export function useStats() {
   const { progress } = useStore()
   return useMemo(() => {
     const known = allTasks()
-    const scen = readyChapters().filter(c => c.scenario).map(scenarioId)
+    const scen = [...readyChapters().filter(c => c.scenario).map(scenarioId), ...questIds]
     // progress may hold ids of tasks no longer in the course: skip them
     const ids = new Set([...known.map(t => t.id), ...scen])
     const solved = new Set(progress.solved.filter(id => ids.has(id)))

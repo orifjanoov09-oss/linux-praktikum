@@ -129,24 +129,29 @@ export const ls: CmdFn = async c => {
     return out
   }
   const blocks = (items: [string, Node][]) => items.reduce((s, [, n]) => s + (n.t === 'd' ? 4 : Math.ceil(sh.fs.size(n) / 4096) * 4), 0)
-  const listDir = (abs: string, label: string, header: boolean, out: string[]) => {
+  const listDir = (abs: string, label: string, header: boolean, out: string[], gap = false) => {
     const d = sh.fs.lookup(abs)!
     if (!sh.fs.can(d, sh.user, 'r') || !sh.fs.canTraverse(abs, sh.user)) { c.err.write(`ls: cannot open directory '${label}': Permission denied\n`); status = 2; return }
     let ents = Object.entries(d.k!) as [string, Node][]
     if (!o.o.a && !o.o.A) ents = ents.filter(([n]) => !n.startsWith('.'))
     if (o.o.a) ents = [['.', d], ['..', sh.fs.lookup(dirname(abs)) ?? d], ...ents]
     ents = sorted(ents)
+    // the blank line separates listings, so a directory that could not be opened leaves none
+    if (gap) out.push('\n')
     if (header) out.push(`${label}:\n`)
     if (long || o.o.s) out.push(`total ${blocks(ents)}\n`)
     out.push(render(ents, abs))
-    if (o.o.R) for (const [n, node] of ents) if (node.t === 'd' && n !== '.' && n !== '..') { out.push('\n'); listDir((abs === '/' ? '' : abs) + '/' + n, (label === '.' ? '.' : label.replace(/\/$/, '')) + '/' + n, true, out) }
+    if (o.o.R) for (const [n, node] of ents) if (node.t === 'd' && n !== '.' && n !== '..') listDir((abs === '/' ? '' : abs) + '/' + n, (label === '.' ? '.' : label.replace(/\/$/, '')) + '/' + n, true, out, true)
   }
   const files: [string, Node][] = []
   const dirs: [string, string][] = []
   for (const t of targets) {
     const abs = sh.abs(t)
-    const n = sh.fs.lookup(abs, !!o.o.d ? false : !long || o.o.L === true)
+    // a trailing slash asks for what a link points to
+    const slash = t.endsWith('/')
+    const n = sh.fs.lookup(abs, slash || (!o.o.d && (!long || o.o.L === true)))
     if (!n) { c.err.write(`ls: cannot access '${t}': No such file or directory\n`); status = 2; continue }
+    if (slash && n.t !== 'd') { c.err.write(`ls: cannot access '${t}': Not a directory\n`); status = 2; continue }
     if (n.t === 'd' && !o.o.d) dirs.push([t, abs])
     else if (n.t === 'l' && !o.o.d && !long && sh.fs.lookup(abs)?.t === 'd') dirs.push([t, abs])
     else files.push([t, n])
@@ -155,8 +160,7 @@ export const ls: CmdFn = async c => {
   if (files.length) out.push(render(sorted(files), ''))
   dirs.sort((a, b) => (a[0] < b[0] ? -1 : 1))
   dirs.forEach(([label, abs], i) => {
-    if (i > 0 || files.length) out.push('\n')
-    listDir(abs, label, dirs.length + files.length > 1 || !!o.o.R, out)
+    listDir(abs, label, dirs.length + files.length > 1 || !!o.o.R, out, out.length > 0)
   })
   c.out.write(out.join(''))
   return status

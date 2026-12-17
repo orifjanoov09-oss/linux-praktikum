@@ -6,11 +6,12 @@ import type { CheckResult } from '../lib/session'
 import type { TerminalHandle } from './Terminal'
 import { TermFrame } from './TermFrame'
 import { Icon } from './bits'
-import { checkText } from '../lib/session'
+import { Report } from './Report'
+import { checkText, shown } from '../lib/session'
 import { useT } from '../i18n'
 
 /** A multi-step scenario in one terminal: steps unlock in order. */
-export function Scene({ id, scene, onDone }: { id: string; scene: ExamScene; onDone(): void }) {
+export function Scene({ id, scene, onDone, report }: { id: string; scene: ExamScene; onDone(): void; report?: string }) {
   const t = useT()
   const handle = useSession(id, Object.keys(scene.files).length ? scene.files : sandbox(), { cwd: scene.cwd, pkgs: scene.pkgs })
   const term = useRef<TerminalHandle>(null)
@@ -22,7 +23,13 @@ export function Scene({ id, scene, onDone }: { id: string; scene: ExamScene; onD
   const finished = done >= scene.steps.length
 
   useEffect(() => { setDone(0); setHint(false) }, [handle.version])
-  useEffect(() => { if (handle.session && !finished) setResults(handle.session.evaluate(scene.steps[done].checks)) }, [handle.session, done, finished, scene])
+  const atStart = useRef<boolean[]>([])
+  useEffect(() => {
+    if (!handle.session || finished) return
+    const res = handle.session.evaluate(scene.steps[done].checks)
+    atStart.current = res.map(r => r.ok)
+    setResults(shown(res, atStart.current))
+  }, [handle.session, done, finished, scene])
 
   const onRun = useCallback((cmd: string) => {
     const s = handle.session
@@ -30,7 +37,11 @@ export function Scene({ id, scene, onDone }: { id: string; scene: ExamScene; onD
     let n = doneRef.current
     while (n < scene.steps.length && s.passed(scene.steps[n].checks)) n++
     if (n > doneRef.current) { setDone(n); setHint(false); if (n >= scene.steps.length) onDone() }
-    if (n < scene.steps.length) setResults(s.evaluate(scene.steps[n].checks))
+    if (n < scene.steps.length) {
+      const res = s.evaluate(scene.steps[n].checks)
+      // on a step change the effect above takes a new starting point
+      if (n === doneRef.current) setResults(shown(res, atStart.current))
+    }
   }, [handle.session, scene, onDone])
 
   return (
@@ -54,6 +65,7 @@ export function Scene({ id, scene, onDone }: { id: string; scene: ExamScene; onD
         ))}
       </ol>
       {finished && <p className="banner"><Icon name="check" size={18} />{t('scene.done')}</p>}
+      {report && <Report key={done} taskId={`${report}#${Math.min(done + 1, scene.steps.length)}`} commands={() => handle.session?.cmds.slice(-10).join('\n') ?? ''} />}
       <div className="scen-term">
         <TermFrame ref={term} handle={handle} tag={t('scene.tag')} note={t('scene.note')} onRun={onRun} onReset={() => { handle.reset(); term.current?.focus() }} resetLabel={t('topic.restart')} />
       </div>

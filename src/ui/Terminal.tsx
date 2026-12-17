@@ -6,6 +6,7 @@ import type { Shell, Chunk, RunResult } from '../engine/shell'
 import type { SessionHandle } from '../lib/useSession'
 import { Editor } from './Editor'
 import { useT } from '../i18n'
+import { explain } from '../lib/smart'
 import { finePointer } from './bits'
 
 interface Block { id: number; head: { prompt: string; text: string }[]; out: Chunk[] }
@@ -46,7 +47,7 @@ function installGlobalTyping() {
     if (!text) return
     e.preventDefault()
     current.focus()
-    current.insert(text.replace(/\r?\n$/, ''))
+    current.insert(text)
   })
 }
 
@@ -83,14 +84,17 @@ const commonPrefix = (a: string[]) => a.reduce((p, s) => { let i = 0; while (i <
 
 interface Props {
   handle: SessionHandle
-  onRun?: (cmd: string, res: RunResult) => void
+  /** a returned string is printed under the command's output */
+  onRun?: (cmd: string, res: RunResult) => string | void
+  /** Enter on an empty line, when set */
+  onEmptyEnter?: () => void
   autoFocus?: boolean
   placeholder?: string
   className?: string
   banner?: string
 }
 
-export const Terminal = forwardRef<TerminalHandle, Props>(function Terminal({ handle, onRun, autoFocus, placeholder, className, banner }, ref) {
+export const Terminal = forwardRef<TerminalHandle, Props>(function Terminal({ handle, onRun, onEmptyEnter, autoFocus, placeholder, className, banner }, ref) {
   const t = useT()
   const { session, bridge } = handle
   const [blocks, setBlocks] = useState<Block[]>([])
@@ -155,14 +159,18 @@ export const Terminal = forwardRef<TerminalHandle, Props>(function Terminal({ ha
     try {
       const r = await session.run(full, { write: (s, e) => append(id, s, e) })
       if (r.cleared) setBlocks([])
-      onRun?.(full, r)
+      // a beginner's mistake gets a line of explanation under the error
+      const why = explain(r.chunks.filter(c => c.e).map(c => c.s).join(''), session.sh)
+      if (why) append(id, '↳ ' + t(why.key, why.vars).replace(/`/g, '') + '\n', false)
+      const note = onRun?.(full, r)
+      if (note) append(id, note + '\n', false)
     } finally {
       busyRef.current = false
       setBusy(false)
       refreshPrompt()
       setTimeout(() => inputRef.current?.focus(), 0)
     }
-  }, [session, append, onRun, refreshPrompt])
+  }, [session, append, onRun, refreshPrompt, t])
 
   const submit = useCallback(async (raw: string) => {
     if (!session) return
@@ -176,21 +184,45 @@ export const Terminal = forwardRef<TerminalHandle, Props>(function Terminal({ ha
     }
     if (busyRef.current) return
     const full = draft.length ? draft.map(d => d.text).join('\n') + '\n' + raw : raw
-    if (full.trim() === '' && !draft.length) { setBlocks(bs => [...bs, { id: ++seq.current, head: [{ prompt: session.sh.prompt(), text: '' }], out: [] }]); setValue(''); return }
+    if (full.trim() === '' && !draft.length) { if (onEmptyEnter) return onEmptyEnter(); setBlocks(bs => [...bs, { id: ++seq.current, head: [{ prompt: session.sh.prompt(), text: '' }], out: [] }]); setValue(''); return }
     const line = { prompt: draft.length ? session.sh.prompt('PS2') : session.sh.prompt(), text: raw }
     if (session.sh.isIncomplete(full)) { setDraft(d => [...d, line]); setValue(''); return }
     const head = [...draft, line]
     setDraft([]); setValue(''); histPos.current = -1; tabs.current = 0
     await exec(full, head)
+  }, [session, draft, exec, onEmptyEnter])
+
+  // an <input> drops line breaks, so pasted commands would be glued together: run them line by line
+  const pasteLines = useCallback((text: string) => {
+    const el = inputRef.current
+    if (!el || !session || busyRef.current || readingRef.current || !/[\r\n]/.test(text)) return false
+    const s = el.selectionStart ?? el.value.length, e2 = el.selectionEnd ?? s
+    const lines = (el.value.slice(0, s) + text.replace(/\r\n?/g, '\n') + el.value.slice(e2)).split('\n')
+    const rest = lines.pop()!
+    setValue(rest); histPos.current = -1
+    void (async () => {
+      // one command after another, each with its own output, as a real terminal does
+      let head = [...draft]
+      for (const line of lines) {
+        head.push({ prompt: session.sh.prompt(head.length ? 'PS2' : undefined), text: line })
+        const full = head.map(h => h.text).join('\n')
+        if (session.sh.isIncomplete(full)) continue
+        setDraft([])
+        if (full.trim()) await exec(full, head)
+        head = []
+      }
+      setDraft(head)
+    })()
+    return true
   }, [session, draft, exec])
 
   const insertText = useCallback((t: string) => {
     const el = inputRef.current
-    if (!el) return
+    if (!el || pasteLines(t)) return
     const s = el.selectionStart ?? el.value.length, e2 = el.selectionEnd ?? s
     setValue(v => v.slice(0, s) + t + v.slice(e2))
     setTimeout(() => { el.focus(); el.setSelectionRange(s + t.length, s + t.length) })
-  }, [])
+  }, [pasteLines])
   const meRef = useRef<Target>({ focus: () => inputRef.current?.focus(), insert: t => insertText(t), visible: () => !!rootRef.current?.offsetParent })
   meRef.current.insert = insertText
   useEffect(() => {
@@ -324,7 +356,7 @@ export const Terminal = forwardRef<TerminalHandle, Props>(function Terminal({ ha
       return
     }
     tabs.current = 0
-    if (e.key === 'Enter') { e.preventDefault(); void submit(value) }
+    if (e.key === 'Enter') { e.preventDefault(); if (!(e.repeat && !value)) void submit(value) }
   }
 
   const accessory = (k: string) => {
@@ -361,7 +393,7 @@ export const Terminal = forwardRef<TerminalHandle, Props>(function Terminal({ ha
             <span className="ps">{ansi(livePrompt)}</span>
             <input
               ref={inputRef} className="tin" value={search ? search.q : value} onChange={e => { if (!search) { setValue(e.target.value) } }}
-              onKeyDown={onKey} spellCheck={false} autoCapitalize="off" autoCorrect="off" autoComplete="off" enterKeyHint="send"
+              onKeyDown={onKey} onPaste={e => { if (pasteLines(e.clipboardData.getData('text'))) e.preventDefault() }} spellCheck={false} autoCapitalize="off" autoCorrect="off" autoComplete="off" enterKeyHint="send"
               type={reading?.silent ? 'password' : 'text'} aria-label={t('term.cmdline')} placeholder={!blocks.length && !value ? placeholder : undefined}
             />
           </label>

@@ -88,10 +88,10 @@ export default function Profile() {
           </div>
         )}
         <div className="row-set">
-          {!confirm ? <button className="btn ghost danger" onClick={() => setConfirm(true)}>{t('profile.reset')}</button> : (
-            <span className="confirm" role="group" aria-label={t('profile.reset')}>
+          {!confirm ? <button className="btn ghost danger" onClick={() => setConfirm(true)}>{t(user ? 'profile.resetAccount' : 'profile.reset')}</button> : (
+            <span className="confirm" role="group" aria-label={t(user ? 'profile.resetAccount' : 'profile.reset')}>
               <span>{user ? t('profile.resetAskSynced') : t('profile.resetAsk')}</span>
-              <button className="btn danger sm" onClick={() => { resetProgress(); setConfirm(false) }}>{t('profile.resetYes')}</button>
+              <button className="btn danger sm" onClick={() => { void resetProgress(); setConfirm(false) }}>{t('profile.resetYes')}</button>
               <button className="btn sm ghost" onClick={() => setConfirm(false)}>{t('profile.cancel')}</button>
             </span>
           )}

@@ -15,6 +15,7 @@ export default function MapPage() {
         <h1>{t('course.title')}</h1>
         <p className="lead">{t('course.lead')}</p>
       </header>
+      <Link to="/quests" className="chrow" style={{ marginBottom: 8 }}><span className="chn"><Icon name="flag" size={16} /></span><span className="chb"><b>{t('quest.title')}</b><span>{t('quest.home')}</span></span></Link>
       {parts().map(p => (
         <section key={p.id}>
           <div className="part-h"><h2>{p.title}</h2><span className="muted small">{p.subtitle}</span></div>

@@ -1,13 +1,18 @@
+import { Report } from '../ui/Report'
+import { mainCommand } from '../lib/daily'
+import { today } from '../lib/review'
+import type { RunResult } from '../engine/shell'
+import { hintsFor } from '../lib/smart'
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as RKeyboardEvent, type PointerEvent as RPointerEvent } from 'react'
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { findTopic, sandbox } from '../content'
 import { isChoice, type ChoiceTask, type Chapter, type TermTask, type Topic, type Quiz } from '../content/types'
 import { useStats, useStore, XP } from '../lib/store'
 import { useSession } from '../lib/useSession'
-import { checkText, type CheckResult } from '../lib/session'
+import { checkText, type CheckResult, shown } from '../lib/session'
 import type { TerminalHandle } from '../ui/Terminal'
 import { TermFrame } from '../ui/TermFrame'
-import { Icon, useFocusTrap, useMedia, useToast } from '../ui/bits'
+import { Icon, useFocusTrap, useMedia } from '../ui/bits'
 import { md } from '../ui/Md'
 import { useI18n, useT, type Key } from '../i18n'
 
@@ -63,7 +68,7 @@ function TopicView({ topic, chapter }: { topic: Topic; chapter: Chapter }) {
   const [params, setParams] = useSearchParams()
   const mode = params.get('mode') === 'practice' ? 'practice' : 'theory'
   const taskId = topic.tasks.some(t => t.id === params.get('task')) ? params.get('task')! : topic.tasks[0].id
-  const go = (m: 'theory' | 'practice', task = taskId) => setParams(m === 'theory' ? {} : { mode: m, task }, { replace: false })
+  const go = (m: 'theory' | 'practice', task = taskId) => setParams(m === 'theory' ? { task } : { mode: m, task }, { replace: false })
   const t = useT()
   const { solved } = useStats()
   const [view, setView] = useState<'text' | 'term'>('text')
@@ -90,7 +95,7 @@ function TopicView({ topic, chapter }: { topic: Topic; chapter: Chapter }) {
 
       <div className="topic-body">
         {mode === 'theory'
-          ? <Theory topic={topic} chapter={chapter} index={idx} split={split} view={view} onShowTerm={() => setView('term')} onPractice={() => go('practice', topic.tasks[0].id)} />
+          ? <Theory topic={topic} chapter={chapter} index={idx} split={split} view={view} onShowTerm={() => setView('term')} onPractice={() => go('practice')} />
           : <Practice key={taskId} topic={topic} chapter={chapter} taskId={taskId} split={split} view={view} onPick={t => go('practice', t)} onTheory={() => setDrawer(true)} />}
       </div>
 
@@ -100,7 +105,7 @@ function TopicView({ topic, chapter }: { topic: Topic; chapter: Chapter }) {
 }
 
 /** Theory over the practice screen: a modal dialog that keeps focus inside and closes on Escape. */
-function TheoryDrawer({ topic, chapter, index, onClose }: { topic: Topic; chapter: Chapter; index: number; onClose(): void }) {
+export function TheoryDrawer({ topic, chapter, index, onClose }: { topic: Topic; chapter: Chapter; index: number; onClose(): void }) {
   const t = useT()
   const box = useRef<HTMLDivElement>(null)
   useFocusTrap(box)
@@ -237,6 +242,7 @@ function Practice({ topic, chapter, taskId, split, view, onPick, onTheory }: { t
   const handle = useSession(isChoice(task) ? `choice:${chapter.id}` : `task:${task.id}`, isChoice(task) ? sandbox() : task.files, term ? { cwd: term.cwd, user: term.user, pkgs: term.pkgs } : {})
   const tref = useRef<TerminalHandle>(null)
   const [results, setResults] = useState<CheckResult[]>([])
+  const ready = solved.has(task.id) || (results.length > 0 && results.every(r => r.ok))
 
   const next = () => {
     if (i < topic.tasks.length - 1) return onPick(topic.tasks[i + 1].id)
@@ -248,7 +254,7 @@ function Practice({ topic, chapter, taskId, split, view, onPick, onTheory }: { t
   return (
     <div className="split" ref={split.box} style={split.style} data-view={view}>
       <div className="pane practice">
-        <div className="actions" style={{ justifyContent: 'space-between' }}>
+        <div className="actions">
           <nav className="steps-nav" aria-label={t('topic.tasksNav')}>
             {topic.tasks.map((x, k) => (
               <button key={x.id} className={'sn' + (x.id === task.id ? ' on' : '') + (solved.has(x.id) ? ' ok' : '')} onClick={() => onPick(x.id)} title={t(STAGE[x.stage])} aria-label={`${k + 1}. ${t(STAGE[x.stage])}`} aria-current={x.id === task.id ? 'step' : undefined}>
@@ -256,7 +262,9 @@ function Practice({ topic, chapter, taskId, split, view, onPick, onTheory }: { t
               </button>
             ))}
           </nav>
+          <span className="sp" />
           <button className="btn sm" onClick={onTheory}><Icon name="doc" size={15} />{t('topic.peek')}</button>
+          <Report taskId={task.id} commands={() => handle.session?.cmds.slice(-10).join('\n') ?? ''} />
         </div>
         {isChoice(task)
           ? <ChoiceCard task={task} solved={solved.has(task.id)} onNext={next} />
@@ -265,32 +273,57 @@ function Practice({ topic, chapter, taskId, split, view, onPick, onTheory }: { t
       {split.gutter}
       <div className="pane termpane">
         {term
-          ? <TaskTerm key={task.id} task={term} handle={handle} tref={tref} onResults={setResults} />
-          : <TermFrame ref={tref} handle={handle} tag={t('topic.polygonTag')} note={t('topic.choiceNote')} onReset={() => { handle.reset(); tref.current?.focus() }} />}
+          ? <TaskTerm key={task.id} task={term} handle={handle} tref={tref} onResults={setResults} onEnter={results.length > 0 && results.every(r => r.ok) ? next : undefined} onNext={ready ? next : undefined} />
+          : <TermFrame ref={tref} handle={handle} tag={t('topic.polygonTag')} note={t('topic.choiceNote')} onReset={() => { handle.reset(); tref.current?.focus() }} onNext={ready ? next : undefined} />}
       </div>
     </div>
   )
 }
 
-export function TaskTerm({ task, handle, tref, onResults, onDone }: { task: TermTask; handle: ReturnType<typeof useSession>; tref: React.RefObject<TerminalHandle | null>; onResults(r: CheckResult[]): void; onDone?(): void }) {
+export function TaskTerm({ task, handle, tref, onResults, onDone, onEnter, onNext }: { task: TermTask; handle: ReturnType<typeof useSession>; tref: React.RefObject<TerminalHandle | null>; onResults(r: CheckResult[]): void; onDone?(): void; onEnter?(): void; onNext?(): void }) {
   const t = useT()
-  const { markSolved } = useStore()
-  const toast = useToast()
-  useEffect(() => { if (handle.session) onResults(handle.session.evaluate(task.checks)) }, [handle.session, task, onResults])
-  const onRun = useCallback((cmd: string) => {
+  const { markSolved, noteCommand, markDay } = useStore()
+  const [params] = useSearchParams()
+  const isDaily = params.get('daily') === String(today())
+  const atStart = useRef<boolean[]>([])
+  // "done" is written into the terminal once per session, where the learner is looking
+  const told = useRef(false)
+  useEffect(() => {
+    if (!handle.session) return
+    const res = handle.session.evaluate(task.checks)
+    atStart.current = res.map(r => r.ok)
+    told.current = false
+    onResults(shown(res, atStart.current))
+  }, [handle.session, task, onResults])
+  const onRun = useCallback((cmd: string, run: RunResult) => {
     const s = handle.session
     if (!s || !cmd.trim()) return
     const res = s.evaluate(task.checks)
-    onResults(res)
-    if (res.every(r => r.ok)) { onDone?.(); if (markSolved(task.id)) toast(`+${XP[task.stage]} XP`, 'xp') }
-  }, [handle.session, task, onResults, markSolved, toast, onDone])
-  return <TermFrame ref={tref} handle={handle} tag={t('topic.taskTag')} note={t('topic.taskNote')} onRun={onRun} onReset={() => { handle.reset(); tref.current?.focus() }} resetLabel={t('topic.restart')} />
+    onResults(shown(res, atStart.current))
+    if (res.every(r => r.ok)) {
+      onDone?.()
+      if (isDaily) markDay()
+      noteCommand(mainCommand(task.solution[0]), task.id, true)
+      const fresh = markSolved(task.id)
+      if (told.current) return
+      told.current = true
+      return `\x1b[32m✓ ${[t('topic.done'), ...(fresh ? [`+${XP[task.stage]} XP`] : []), t('topic.enterNext')].join(' · ')}\x1b[0m`
+    } else if (cmd.trim() !== task.broken?.trim() && run.chunks.some(c => c.e)) noteCommand(mainCommand(cmd), task.id, false)
+  }, [handle.session, task, onResults, markSolved, noteCommand, markDay, isDaily, onDone, t])
+  return <TermFrame ref={tref} handle={handle} tag={t('topic.taskTag')} note={t('topic.taskNote')} onRun={onRun} onEmptyEnter={onEnter} onNext={onNext} onReset={() => { handle.reset(); tref.current?.focus() }} resetLabel={t('topic.restart')} />
+}
+
+/** "Skip", which turns into "next" once the task is solved; always the right end of the card's button row. */
+function CardNext({ onNext, done }: { onNext(): void; done: boolean }) {
+  const t = useT()
+  return <button className={'btn sm card-next ' + (done ? 'primary' : 'ghost')} onClick={onNext}>{t(done ? 'topic.next' : 'topic.skip')}<Icon name="arrow" size={15} /></button>
 }
 
 export function TermCard({ task, solved, results, onReset, onNext, focus, xp = true }: { task: TermTask; solved: boolean; results: CheckResult[]; onReset(): void; onNext(): void; focus(): void; xp?: boolean }) {
   const t = useT()
   const [hint, setHint] = useState(0)
   const [sol, setSol] = useState(false)
+  const hints = hintsFor(task, t)
   const ok = solved || (results.length > 0 && results.every(r => r.ok))
   return (
     <section className={'task card' + (ok ? ' solved' : '')}>
@@ -301,13 +334,15 @@ export function TermCard({ task, solved, results, onReset, onNext, focus, xp = t
         {results.map((r, k) => <li key={k} className={r.ok ? 'ok' : ''}><span className="dot">{r.ok && <Icon name="check" size={11} />}</span>{checkText(t, r.label)}</li>)}
       </ul>
       <div className="actions">
-        {hint < task.hints.length && <button className="btn sm" onClick={() => { setHint(h => h + 1); focus() }}><Icon name="bulb" size={15} />{t('topic.hint', { a: hint + 1, b: task.hints.length })}</button>}
-        {!sol && <button className="btn ghost sm" onClick={() => { setSol(true); focus() }}>{t('topic.showSolution')}</button>}
+        <button className="btn sm" disabled={hint >= hints.length} onClick={() => { setHint(h => h + 1); focus() }}><Icon name="bulb" size={15} />{t('topic.hint', { a: Math.min(hint + 1, hints.length), b: hints.length })}</button>
+        <button className="btn sm" aria-pressed={sol} onClick={() => { setSol(s => !s); focus() }}>{t('topic.solution')}</button>
         <button className="btn ghost sm" onClick={onReset}><Icon name="reset" size={15} />{t('topic.restart')}</button>
+        <CardNext onNext={onNext} done={ok} />
       </div>
-      {hint > 0 && <ol className="hints">{task.hints.slice(0, hint).map((h, k) => <li key={k}>{md(h)}</li>)}</ol>}
-      {sol && <pre className="codeq">{task.solution.map(s => `$ ${s}`).join('\n')}</pre>}
-      {ok && <div className="win" role="status"><span><Icon name="check" size={18} />{t('topic.taskDone')}</span><button className="btn primary sm" onClick={onNext}>{t('topic.next')}<Icon name="arrow" size={15} /></button></div>}
+      <div className="help" aria-live="polite">
+        {hint > 0 && <ol className="hints">{hints.slice(0, hint).map((h, k) => <li key={k}>{md(h)}</li>)}</ol>}
+        {sol && <pre className="codeq">{task.solution.map(s => `$ ${s}`).join('\n')}</pre>}
+      </div>
     </section>
   )
 }
@@ -315,7 +350,6 @@ export function TermCard({ task, solved, results, onReset, onNext, focus, xp = t
 export function ChoiceCard({ task, solved, onNext, onDone, xp = true }: { task: ChoiceTask; solved: boolean; onNext(): void; onDone?(): void; xp?: boolean }) {
   const t = useT()
   const { markSolved } = useStore()
-  const toast = useToast()
   const [sel, setSel] = useState<number | null>(null)
   const [checked, setChecked] = useState(false)
   const [wrong, setWrong] = useState(0)
@@ -323,7 +357,7 @@ export function ChoiceCard({ task, solved, onNext, onDone, xp = true }: { task: 
   const check = () => {
     setChecked(true)
     if (sel !== task.answer) setWrong(w => w + 1)
-    if (sel === task.answer) { onDone?.(); if (markSolved(task.id)) toast(`+${XP[task.stage]} XP`, 'xp') }
+    if (sel === task.answer) { onDone?.(); markSolved(task.id) }
   }
   const opts = useMemo(() => task.options.map((o, j) => ({ o, j })), [task])
   return (
@@ -338,9 +372,12 @@ export function ChoiceCard({ task, solved, onNext, onDone, xp = true }: { task: 
           </button>
         ))}
       </div>
-      {!right && <div className="actions"><button className="btn primary sm" disabled={sel === null} onClick={check}>{t('topic.check')}</button>{checked && <span className="muted small">{t('topic.wrong')}</span>}</div>}
+      <div className="actions">
+        {!right && <><button className="btn primary sm" disabled={sel === null} onClick={check}>{t('topic.check')}</button>{checked && <span className="muted small">{t('topic.wrong')}</span>}</>}
+        <CardNext onNext={onNext} done={right || solved} />
+      </div>
       {checked && !right && wrong >= 2 && <p className="why">{t('topic.explain')}{md(task.why)}</p>}
-      {right && <><p className="why">{md(task.why)}</p><div className="win" role="status"><span><Icon name="check" size={18} />{t('topic.correct')}</span><button className="btn primary sm" onClick={onNext}>{t('topic.next')}<Icon name="arrow" size={15} /></button></div></>}
+      {right && <><p className="done-line" role="status"><Icon name="check" size={16} />{t('topic.correct')}</p><p className="why">{md(task.why)}</p></>}
     </section>
   )
 }

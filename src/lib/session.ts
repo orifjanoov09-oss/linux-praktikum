@@ -11,11 +11,16 @@ export interface CheckResult { ok: boolean; label: CheckLabel }
 
 const strip = (s: string) => s.replace(/\x1b\[[0-9;]*[mK]/g, '')
 
+/** `/etc//hostname` is the same path as `/etc/hostname`, and tools print it back as typed. */
+const printed = (re: string, out: string) => { const r = new RegExp(re, 'm'); return r.test(out) || r.test(out.replace(/\/{2,}/g, '/')) }
+
 /** Terminal session: a shell plus the log of commands and their output used to check tasks. */
 export class Session {
   sh!: Shell
   cmds: string[] = []
   outs: string[] = []
+  /** The same commands with file arguments written from home, for `cmd` checks. */
+  private paths: string[] = []
   constructor(public spec: FsSpec = {}, public opts: { cwd?: string; user?: 'learner' | 'root'; pkgs?: string[] } = {}, public io?: TerminalIO) {}
 
   async start(): Promise<this> {
@@ -27,14 +32,34 @@ export class Session {
     this.sh.vars.OLDPWD = ''
     this.cmds = []
     this.outs = []
+    this.paths = []
     return this
   }
 
   async run(line: string, live?: { write(s: string, e: boolean): void }): Promise<RunResult> {
+    const from = this.sh.cwd
     const r = await this.sh.run(line, live)
+    this.paths.push(...line.split('\n').flatMap(l => this.fromHome(l, from)))
     this.cmds.push(...line.split('\n'))
     this.outs.push(strip(r.chunks.map(c => c.s).join('')))
     return r
+  }
+
+  /**
+   * After `cd Pictures`, `file dog.png` and `file *` must count like `file Pictures/dog.png`.
+   * Only the from-home spelling is added, and only away from home: tasks that teach a full path stay strict.
+   */
+  private fromHome(line: string, from: string): string[] {
+    const sh = this.sh
+    const home = sh.home + '/'
+    if (!from.startsWith(home)) return []
+    return [line.replace(/[^\s;|&<>()'"$=]+/g, (word, at: number) => {
+      // the command name, options and full paths stay as typed
+      if (/^[-/~]/.test(word) || /(^|[;|&(])\s*$/.test(line.slice(0, at))) return word
+      if (/[*?[]/.test(word)) return from.slice(home.length) + '/' + word
+      const abs = sh.abs(from + '/' + word)
+      return abs.startsWith(home) && sh.fs.lookup(abs, false) ? abs.slice(home.length) : word
+    })]
   }
 
   evaluate(checks: Check[]): CheckResult[] {
@@ -70,9 +95,9 @@ export class Session {
       return true
     }
     if ('cwd' in c) return sh.cwd === sh.abs(c.cwd)
-    if ('out' in c) return this.outs.some(o => new RegExp(c.out, 'm').test(o))
-    if ('last' in c) return new RegExp(c.last, 'm').test(this.outs[this.outs.length - 1] ?? '')
-    if ('cmd' in c) return this.cmds.some(x => new RegExp(c.cmd).test(x))
+    if ('out' in c) return this.outs.some(o => printed(c.out, o))
+    if ('last' in c) return printed(c.last, this.outs[this.outs.length - 1] ?? '')
+    if ('cmd' in c) return [...this.cmds, ...this.paths].some(x => new RegExp(c.cmd).test(x))
     if ('hist' in c) return sh.hist.some(x => new RegExp(c.hist).test(x))
     if ('var' in c) return (sh.getVar(c.var) ?? '') === c.eq
     if ('alias' in c) return c.alias in sh.aliases && (c.has === undefined || sh.aliases[c.alias].includes(c.has))
@@ -82,6 +107,13 @@ export class Session {
     return false
   }
 }
+
+/**
+ * What to tick off: a condition that already held at the start ("you are still at home") is shown
+ * as done only once the learner has achieved something, so no task looks started by itself.
+ */
+export const shown = (res: CheckResult[], atStart: boolean[]): CheckResult[] =>
+  res.some((r, i) => r.ok && !atStart[i]) ? res : res.map(r => ({ ...r, ok: false }))
 
 /** A check's description as a dictionary key; file checks combine several parts into one line. */
 export function describe(c: Check): CheckLabel {

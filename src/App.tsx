@@ -10,6 +10,7 @@ import MapPage from './pages/MapPage'
 import ChapterPage from './pages/ChapterPage'
 import TopicPage from './pages/TopicPage'
 import Sandbox from './pages/Sandbox'
+import QuestPage from './pages/QuestPage'
 import Profile from './pages/Profile'
 import ExamPage from './pages/ExamPage'
 import ReviewPage from './pages/ReviewPage'
@@ -38,7 +39,7 @@ export default function App() {
     { to: '/course', icon: 'book', label: 'nav.course' },
     { to: '/review', icon: 'repeat', label: 'nav.review', short: 'nav.reviewShort', badge: due },
     { to: '/reference', icon: 'search', label: 'nav.reference', short: 'nav.referenceShort' },
-    { to: '/sandbox', icon: 'term', label: 'nav.sandbox' },
+    { to: '/sandbox', icon: 'term', label: 'nav.sandbox', short: 'nav.sandboxShort' },
     { to: '/profile', icon: 'user', label: 'nav.profile' },
   ]
   // a password-reset link signs the user in mid-flow: the new password must be chosen before anything else
@@ -75,6 +76,8 @@ export default function App() {
           <Route path="/chapter/:id" element={<ChapterPage />} />
           <Route path="/topic/:id" element={<TopicPage />} />
           <Route path="/sandbox" element={<Sandbox />} />
+          <Route path="/quests" element={<QuestPage />} />
+          <Route path="/quest/:id" element={<QuestPage />} />
           <Route path="/profile" element={<Profile />} />
           <Route path="/exam/:part" element={<ExamPage />} />
           <Route path="/review" element={<ReviewPage />} />
@@ -83,7 +86,7 @@ export default function App() {
         </Routes>
       </main>
       <nav className="tabbar" aria-label={t('nav.sections')}>
-        {nav.filter(n => n.to !== '/sandbox').map(n => (
+        {nav.map(n => (
           <NavLink key={n.to} to={n.to} end={n.end} className="tab-i" aria-label={n.badge ? `${t(n.label)}: ${t('nav.dueToday', { n: n.badge })}` : t(n.label)}>
             <Icon name={n.icon} /><span>{t(n.short ?? n.label)}</span>
             {!!n.badge && <span className="nav-count">{n.badge}</span>}
